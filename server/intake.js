@@ -25,6 +25,7 @@ export const LIMITS = {
   value: 2_000,
   cell: 10_000,
 };
+const BACKUP_BYTES = 40_000_000;
 const PROJECTS = "ibProjects",
   SOURCES = "ibSources",
   BATCHES = "ibBatches",
@@ -76,7 +77,9 @@ function checkFields(fields) {
     if (
       typeof id !== "string" ||
       !/^[a-zA-Z][a-zA-Z0-9_-]{0,40}$/.test(id) ||
-      ["constructor", "prototype", "source_file"].includes(id) ||
+      // No name that an object already has, such as toString.
+      id in Object.prototype ||
+      ["prototype", "source_file"].includes(id) ||
       ids.has(id) ||
       labels.has(label.toLowerCase()) ||
       label.toLowerCase() === "source file"
@@ -936,11 +939,17 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
             name: text(wanted.name, "App name", 100),
             description: "Created from a reviewed Intake Batch.",
             fields: [
-              { id: "source_file", label: "Source file", type: "text" },
+              {
+                id: "source_file",
+                label: "Source file",
+                type: "text",
+                private: true,
+              },
               ...b.fields.map((f) => ({
                 id: f.id,
                 label: f.label,
                 type: "text",
+                private: true,
               })),
             ],
             rows: included.map((r) => ({
@@ -1055,18 +1064,27 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
     const zip = new JSZip();
     const sources = inProject(SOURCES, p.id);
     for (const s of sources) zip.file(`files/${s.id}`, bytesOf(s));
-    zip.file(
-      "project.json",
-      JSON.stringify({
-        format: "atelier-intake-backup",
-        version: 1,
-        project: p,
-        sources,
-        batches: inProject(BATCHES, p.id),
-        recipes: inProject(RECIPES, p.id),
-      }),
-    );
-    await sendZip(res, zip, "intake-project-backup.zip");
+    const manifest = JSON.stringify({
+      format: "atelier-intake-backup",
+      version: 1,
+      project: p,
+      sources,
+      batches: inProject(BATCHES, p.id),
+      recipes: inProject(RECIPES, p.id),
+    });
+    zip.file("project.json", manifest);
+    const data = await zip.generateAsync({
+      type: "nodebuffer",
+      compression: "DEFLATE",
+    });
+    if (Buffer.byteLength(manifest) > BACKUP_BYTES || data.length > BACKUP_BYTES)
+      throw fail(
+        "This project is too large for a project backup. Back up the whole Atelier data folder instead.",
+      );
+    res
+      .type("application/zip")
+      .attachment("intake-project-backup.zip")
+      .send(data);
   });
   // Unpacks one entry, stopping as soon as it grows past its allowance.
   const unpack = (entry, max) =>
@@ -1087,33 +1105,16 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
     });
   server.post(
     base + "/restore",
-    express.raw({ type: "application/zip", limit: "40mb" }),
+    express.raw({ type: "application/zip", limit: BACKUP_BYTES }),
     route(async (req, res) => {
       if (!Buffer.isBuffer(req.body))
         throw fail("Send a project backup ZIP.");
       if (store.list(PROJECTS).length >= LIMITS.projects)
         throw fail("Delete an old project first.");
-      let zip, data;
-      try {
-        zip = await JSZip.loadAsync(req.body);
-        data = JSON.parse(await unpack(zip.file("project.json"), 40_000_000));
-      } catch (e) {
-        throw e.status ? e : fail("That is not a project backup.");
-      }
-      if (
-        data?.format !== "atelier-intake-backup" ||
-        data.version !== 1 ||
-        !Array.isArray(data.sources) ||
-        data.sources.length > LIMITS.files ||
-        !Array.isArray(data.batches) ||
-        data.batches.length > LIMITS.batches ||
-        !Array.isArray(data.recipes) ||
-        data.recipes.length > LIMITS.recipes
-      )
-        throw fail("That is not a project backup.");
+      const { data, contents } = await openBackup(req.body);
       const p = store.save(PROJECTS, {
         id: randomUUID(),
-        name: `${text(data.project?.name, "Name", 100)} (restored)`.slice(0, 100),
+        name: `${data.project.name.slice(0, 89)} (restored)`,
         revision: 1,
         createdAt: stamp(),
       });
@@ -1121,10 +1122,7 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
         // Files are re-read from their bytes; nothing about them is trusted.
         const ids = new Map();
         for (const s of data.sources) {
-          const bytes = await unpack(zip.file(`files/${s.id}`), LIMITS.fileBytes);
-          if (hash(bytes) !== s.sha256)
-            throw fail("A file in the backup does not match its checksum.");
-          const added = await addSource(p.id, s.name, bytes);
+          const added = await addSource(p.id, s.name, contents.get(s.id));
           added.exportName = freeName(p.id, checkName(s.exportName), added.id);
           added.excluded = s.excluded === true;
           delete added.duplicate;
@@ -1152,106 +1150,248 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
       res.json(p);
     }),
   );
-  const restoredEvidence = (e) => {
-    if (!e || typeof e !== "object") return null;
-    const quote = String(e.quote ?? "").slice(0, LIMITS.quote);
-    return Number.isInteger(e.row)
-      ? { row: e.row, column: String(e.column ?? "").slice(0, 200), quote }
-      : {
-          page: Number(e.page) || 1,
-          line: Number(e.line) || 1,
-          endLine: Number(e.endLine) || Number(e.line) || 1,
-          quote,
-        };
-  };
-  const restoredValue = (v) => {
-    const value = text(v?.value, "Value", LIMITS.cell, true);
-    return {
-      value,
-      origin: ["csv", "ai", "manual"].includes(v?.origin)
-        ? v.origin
-        : "missing",
-      evidence: restoredEvidence(v?.evidence),
-      ...(Array.isArray(v?.candidates)
-        ? {
-            candidates: v.candidates.slice(0, 10).map((c) => ({
-              value: text(c?.value, "Value", LIMITS.cell, true),
-              evidence: restoredEvidence(c?.evidence),
-            })),
-          }
-        : {}),
-    };
-  };
-  // Only known parts of a batch come back, with new identifiers. Approved
-  // batches stay approved but are no longer tied to a data app.
+
+  // Checks the archive and the shape of everything in it before anything is
+  // written. A matching checksum says the bytes agree, not that they are honest.
+  async function openBackup(upload) {
+    const reject = () => fail("That is not a project backup.");
+    let zip, data;
+    try {
+      zip = await JSZip.loadAsync(upload);
+    } catch {
+      throw reject();
+    }
+    const entries = Object.values(zip.files);
+    if (entries.length > LIMITS.files + 2) throw reject();
+    for (const entry of entries) {
+      const link = ((entry.unixPermissions || 0) & 0o170000) === 0o120000;
+      const original = entry.unsafeOriginalName ?? entry.name;
+      const expected = entry.dir
+        ? entry.name === "files/"
+        : entry.name === "project.json" ||
+          /^files\/[0-9a-f-]{36}$/.test(entry.name);
+      if (link || original !== entry.name || !expected)
+        throw fail("The backup holds an unexpected file.");
+    }
+    const json = await unpack(zip.file("project.json"), BACKUP_BYTES);
+    try {
+      data = JSON.parse(json.toString("utf8"), (key, value) => {
+        if (["__proto__", "constructor", "prototype"].includes(key))
+          throw new Error("unsafe key");
+        return value;
+      });
+    } catch {
+      throw reject();
+    }
+    const object = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+    const list = (x, max) =>
+      Array.isArray(x) && x.length <= max && x.every(object);
+    if (
+      !object(data) ||
+      data.format !== "atelier-intake-backup" ||
+      data.version !== 1 ||
+      !object(data.project) ||
+      typeof data.project.id !== "string" ||
+      typeof data.project.name !== "string" ||
+      !data.project.name.trim() ||
+      data.project.name.length > 100 ||
+      !list(data.sources, LIMITS.files) ||
+      !list(data.batches, LIMITS.batches) ||
+      !list(data.recipes, LIMITS.recipes)
+    )
+      throw reject();
+    const owned = [...data.sources, ...data.batches, ...data.recipes];
+    if (owned.some((x) => x.projectId !== data.project.id))
+      throw fail("The backup mixes more than one project.");
+    const contents = new Map(),
+      seen = new Set();
+    let total = 0;
+    for (const s of data.sources) {
+      if (
+        typeof s.id !== "string" ||
+        !/^[0-9a-f-]{36}$/.test(s.id) ||
+        typeof s.name !== "string" ||
+        typeof s.exportName !== "string" ||
+        contents.has(s.id)
+      )
+        throw reject();
+      const bytes = await unpack(zip.file(`files/${s.id}`), LIMITS.fileBytes);
+      total += bytes.length;
+      if (total > LIMITS.totalBytes)
+        throw fail("The backup is larger than allowed.");
+      if (hash(bytes) !== s.sha256 || seen.has(s.sha256))
+        throw fail("A file in the backup does not match its checksum.");
+      seen.add(s.sha256);
+      contents.set(s.id, bytes);
+    }
+    if (entries.filter((e) => !e.dir).length !== contents.size + 1)
+      throw fail("The backup holds an unexpected file.");
+    return { data, contents };
+  }
+
+  // A restored batch is never approved. Each value keeps its evidence only if
+  // the evidence is found again in the restored file.
   function restored(b, p, ids) {
+    const bad = () => fail("The backup is inconsistent.");
+    if (
+      !Array.isArray(b.sources) ||
+      !b.sources.length ||
+      b.sources.length > LIMITS.files ||
+      !Array.isArray(b.records) ||
+      b.records.length > LIMITS.rows
+    )
+      throw bad();
     const fields = checkFields(b.fields);
-    const moved = (id) => {
-      const s = ids.get(id);
-      if (!s) throw fail("The backup is inconsistent.");
-      return s;
-    };
+    const columns = {};
+    for (const f of fields)
+      if (b.columns && Object.hasOwn(b.columns, f.id))
+        columns[f.id] = text(b.columns[f.id], "Column", 200);
+    const bySource = new Map(),
+      names = new Set();
     const sources = b.sources.map((e) => {
-      const s = moved(e.sourceId);
-      const done = e.status === "done";
-      return {
+      const s = ids.get(e?.sourceId);
+      if (!s || bySource.has(e.sourceId) || s.status !== "ready") throw bad();
+      const exportName = checkName(e.exportName);
+      if (names.has(nameKey(exportName))) throw bad();
+      names.add(nameKey(exportName));
+      const chunks = s.type === "csv" ? 1 : sections(s).length;
+      const entry = {
         sourceId: s.id,
         revision: s.revision,
-        exportName: checkName(e.exportName),
+        exportName,
         sha256: s.sha256,
-        chunks: s.type === "csv" ? 1 : sections(s).length,
-        done: done ? (s.type === "csv" ? 1 : sections(s).length) : 0,
-        status: done ? "done" : "queued",
+        chunks,
+        done: 0,
+        status: "queued",
         found: {},
       };
+      bySource.set(e.sourceId, {
+        entry,
+        source: s,
+        pages: pagesOf(s),
+        rows:
+          s.type === "csv"
+            ? readCSV(decodeTextFile(bytesOf(s), s.name))
+            : null,
+        records: 0,
+      });
+      return entry;
     });
-    const completedBefore = b.status === "completed" && b.finalized;
-    const status = completedBefore
-      ? "completed"
-      : b.status === "awaiting-review"
-        ? "awaiting-review"
-        : "queued";
-    const records = b.records.slice(0, LIMITS.rows).map((r) => ({
-      id: randomUUID(),
-      sourceId: moved(r.sourceId).id,
-      ...(Number.isInteger(r.row) ? { row: r.row } : {}),
-      label: text(r.label, "Label", 250),
-      include: r.include === true,
-      values: Object.fromEntries(
-        fields.map((f) => {
-          return [f.id, restoredValue(r.values?.[f.id])];
-        }),
-      ),
-    }));
+    const review = ["awaiting-review", "completed"].includes(b.status);
+    let unproven = 0;
+    const records = (review ? b.records : []).map((r) => {
+      const from = bySource.get(r?.sourceId);
+      if (!from) throw bad();
+      const { entry, source: s, pages, rows } = from;
+      const row = rows ? r.row : undefined;
+      if (rows ? !Number.isInteger(row) || !rows[row - 1] : r.row !== undefined)
+        throw bad();
+      // One record per document, or one per row, each exactly once.
+      const key = row ?? 0;
+      from.seen ??= new Set();
+      if (from.seen.has(key)) throw bad();
+      from.seen.add(key);
+      const prove = (value, evidence) => {
+        if (!value || !evidence) return null;
+        if (rows) {
+          const { column } = evidence;
+          return typeof column === "string" &&
+            Object.hasOwn(rows[row - 1], column) &&
+            rows[row - 1][column] === value
+            ? {
+                origin: "csv",
+                evidence: { row, column, quote: value.slice(0, 500) },
+              }
+            : null;
+        }
+        const quote =
+          typeof evidence.quote === "string" ? squash(evidence.quote) : "";
+        if (!quote || quote.length > LIMITS.quote || !contains(quote, value))
+          return null;
+        const at = locate(
+          pages.filter((x) => x.page === evidence.page),
+          quote,
+        );
+        return at ? { origin: "ai", evidence: at } : null;
+      };
+      return {
+        id: randomUUID(),
+        sourceId: s.id,
+        ...(row ? { row } : {}),
+        label: row ? `${entry.exportName} · row ${row}` : entry.exportName,
+        include: r.include === true,
+        values: Object.fromEntries(
+          fields.map((f) => {
+            const v = r.values?.[f.id];
+            const value = text(v?.value, "Value", LIMITS.cell, true);
+            const proof = prove(value, v?.evidence);
+            if (value && !proof) unproven++;
+            const candidates = (
+              Array.isArray(v?.candidates) ? v.candidates.slice(0, 10) : []
+            ).flatMap((c) => {
+              const found = prove(
+                text(c?.value, "Value", LIMITS.cell, true),
+                c?.evidence,
+              );
+              return found
+                ? [{ value: c.value, evidence: found.evidence }]
+                : [];
+            });
+            return [
+              f.id,
+              {
+                value,
+                ...(proof || {
+                  origin: value ? "manual" : "missing",
+                  evidence: null,
+                }),
+                ...(candidates.length ? { candidates } : {}),
+              },
+            ];
+          }),
+        ),
+      };
+    });
+    const warnings = [];
+    if (review) {
+      for (const { entry, rows, seen } of bySource.values()) {
+        if ((seen?.size || 0) !== (rows ? rows.length : 1)) throw bad();
+        entry.done = entry.chunks;
+        entry.status = "done";
+      }
+      warnings.push(
+        "Restored from a backup. Review every record again before approving.",
+      );
+      if (unproven)
+        warnings.push(
+          `${unproven} values have no evidence in the files and are marked as manual.`,
+        );
+      if (Array.isArray(b.warnings))
+        warnings.push(
+          ...b.warnings
+            .slice(0, 200)
+            .filter((w) => typeof w === "string" && !w.startsWith("Restored from"))
+            .map((w) => w.slice(0, 500)),
+        );
+    }
+    const total = sources.reduce((n, s) => n + s.chunks, 0);
     return {
       id: randomUUID(),
       projectId: p.id,
       name: text(b.name, "Name", 100),
-      status,
+      status: review ? "awaiting-review" : "queued",
       version: 1,
       fields,
-      columns: b.columns || {},
-      model: String(b.model || ""),
+      columns,
+      model: typeof b.model === "string" ? b.model.slice(0, 200) : "",
       draftTemplate: text(b.draftTemplate, "Draft", 4_000, true),
-      sources: status === "queued" ? sources.map((s) => ({ ...s, done: 0, status: "queued" })) : sources,
-      records: status === "queued" ? [] : records,
+      sources,
+      records,
       rejected: [],
-      warnings: (status === "queued" ? [] : b.warnings || []).map(String),
-      progress: {
-        done: status === "queued" ? 0 : sources.reduce((n, s) => n + s.done, 0),
-        total: sources.reduce((n, s) => n + s.chunks, 0),
-      },
+      warnings,
+      progress: { done: review ? total : 0, total },
       error: "",
       createdAt: stamp(),
-      ...(completedBefore
-        ? {
-            finalized: {
-              at: String(b.finalized.at),
-              fromVersion: 1,
-              appId: null,
-            },
-          }
-        : {}),
     };
   }
 }

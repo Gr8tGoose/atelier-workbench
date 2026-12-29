@@ -197,6 +197,7 @@ test("CSV batches keep identifiers exactly and finalize only once", async () => 
     assert.equal((await s.ok("/apps")).length, 1);
     const app = await s.ok(`/apps/${x.appId}`);
     assert.equal(app.rows[0].values.client, "00042");
+    assert.ok(app.fields.every((f) => f.private === true));
     assert.equal(app.rows.length, 2);
 
     const first = await s.ok(`/intake/batches/${b.id}/outputs`, { kinds: ["report", "actions", "draft"] });
@@ -213,20 +214,72 @@ test("CSV batches keep identifiers exactly and finalize only once", async () => 
     assert.match(await full.file("records.csv").async("string"), /"'\u200B=1\+1"/);
     assert.equal(JSON.parse(await full.file("manifest.json").async("string")).originals[0].sha256, csv.sha256);
 
-    // Backup to a new project; originals and approval survive, the app link does not.
+    // Backup to a new project; originals survive, approval does not.
     const backup = Buffer.from(await (await s.raw(`/intake/projects/${p.id}/backup`)).arrayBuffer());
     const restored = await s.raw("/intake/restore", { body: backup, type: "application/zip" });
     assert.equal(restored.status, 200);
     const copy = await s.ok(`/intake/projects/${(await restored.json()).id}`);
     assert.equal(copy.sources[0].sha256, csv.sha256);
     assert.notEqual(copy.sources[0].id, csv.id);
-    assert.equal(copy.batches[0].status, "completed");
+    assert.equal(copy.batches[0].status, "awaiting-review");
     assert.equal(copy.batches[0].appId, null);
+    let again2 = await s.ok(`/intake/batches/${copy.batches[0].id}`);
+    assert.deepEqual(again2.records[0].values.amount, { value: "9007199254740993", origin: "csv", evidence: { row: 1, column: "Amount", quote: "9007199254740993" } });
+    assert.equal((await s.raw(`/intake/batches/${again2.id}/export`)).status, 409);
+    const blind = await s.call(`/intake/batches/${again2.id}/finalize`, { version: again2.version });
+    assert.match(blind.data.error, /warnings/);
+
+    // An edited backup with honest file checksums still cannot pass off values.
+    const restore = async (edit, extra) => {
+      const zip = await JSZip.loadAsync(backup);
+      const data = JSON.parse(await zip.file("project.json").async("string"));
+      edit?.(data);
+      zip.file("project.json", JSON.stringify(data));
+      extra?.(zip);
+      const r = await s.raw("/intake/restore", { body: await zip.generateAsync({ type: "nodebuffer", platform: "UNIX" }), type: "application/zip" });
+      return { status: r.status, data: await r.json() };
+    };
+    const count = async () => (await s.ok("/intake/projects")).length;
+    const before = await count();
+    for (const [name, edit, extra] of [
+      ["other project", (d) => (d.batches[0].projectId = "elsewhere")],
+      ["unknown source", (d) => (d.batches[0].records[0].sourceId = "elsewhere")],
+      ["row out of range", (d) => (d.batches[0].records[0].row = 99)],
+      ["dropped record", (d) => d.batches[0].records.pop()],
+      ["repeated record", (d) => (d.batches[0].records[1].row = 1)],
+      ["wrong shape", (d) => (d.batches[0].records = {})],
+      ["null source", (d) => d.sources.push(null)],
+      ["inherited name", (d) => (d.batches[0].fields[0].id = "toString")],
+      ["extra file", null, (z) => z.file("notes.txt", "x")],
+      ["unlisted file", null, (z) => z.file("files/00000000-0000-0000-0000-000000000000", "x")],
+      ["traversal", null, (z) => z.file("../escape", "x", { createFolders: false })],
+      ["symlink", null, (z) => z.file(`files/${csv.id}`, "/etc/passwd", { unixPermissions: 0o120777 })],
+    ])
+      assert.equal((await restore(edit, extra)).status, 400, name);
+    const poisoned = await JSZip.loadAsync(backup);
+    const json = await poisoned.file("project.json").async("string");
+    poisoned.file("project.json", json.replace('"project":{', '"project":{"__proto__":{"x":1},'));
+    assert.equal((await s.raw("/intake/restore", { body: await poisoned.generateAsync({ type: "nodebuffer" }), type: "application/zip" })).status, 400);
+    assert.equal(await count(), before);
+
+    const forged = await restore((d) => {
+      const v = d.batches[0].records[0].values;
+      v.client.value = "Forged Inc";
+      v.amount = { value: "1", origin: "csv", evidence: { row: 1, column: "Nope", quote: "1" } };
+      d.batches[0].finalized = { at: "x", fromVersion: 1, appId: x.appId };
+    });
+    assert.equal(forged.status, 200);
+    const listed = (await s.ok(`/intake/projects/${forged.data.id}`)).batches[0];
+    again2 = await s.ok(`/intake/batches/${listed.id}`);
+    assert.equal(again2.finalized, undefined);
+    assert.equal(again2.records[0].values.client.origin, "manual");
+    assert.equal(again2.records[0].values.client.evidence, null);
+    assert.equal(again2.records[0].values.amount.origin, "manual");
+    assert.ok(again2.warnings.some((w) => /2 values have no evidence/.test(w)));
     const tampered = await JSZip.loadAsync(backup);
     tampered.file(`files/${csv.id}`, "Client\nchanged");
     const refused = await s.raw("/intake/restore", { body: await tampered.generateAsync({ type: "nodebuffer" }), type: "application/zip" });
     assert.equal(refused.status, 400);
-    assert.equal((await s.ok("/intake/projects")).length, 2);
 
     assert.equal((await s.call(`/intake/projects/${p.id}`, { confirmName: "no" }, "DELETE")).status, 400);
     await s.ok(`/intake/projects/${p.id}`, { confirmName: "Acme" }, "DELETE");
@@ -266,6 +319,19 @@ test("AI values need a real quote; forged, reformatted and injected ones are rej
     assert.equal(b.records[0].values.amount.origin, "manual");
     assert.equal(b.records[0].values.amount.evidence, null);
     assert.equal((await s.ok("/apps")).length, 0);
+
+    const backup = Buffer.from(await (await s.raw(`/intake/projects/${p.id}/backup`)).arrayBuffer());
+    const zip = await JSZip.loadAsync(backup);
+    const data = JSON.parse(await zip.file("project.json").async("string"));
+    data.batches[0].records[0].values.due = { value: "June 9", origin: "ai", evidence: { page: 2, line: 1, quote: "Due June 9" } };
+    zip.file("project.json", JSON.stringify(data));
+    const restored = await (await s.raw("/intake/restore", { body: await zip.generateAsync({ type: "nodebuffer" }), type: "application/zip" })).json();
+    const listed = (await s.ok(`/intake/projects/${restored.id}`)).batches[0];
+    const copy = await s.ok(`/intake/batches/${listed.id}`);
+    assert.equal(copy.records[0].values.client.origin, "ai");
+    assert.equal(copy.records[0].values.client.evidence.page, 2);
+    assert.equal(copy.records[0].values.due.origin, "manual");
+    assert.equal(copy.records[0].values.due.evidence, null);
   } finally {
     await s.stop();
     await fake.close();
@@ -375,7 +441,23 @@ test("editors, viewers and anonymous callers get nothing from intake", async () 
       const restore = await s.raw("/intake/restore", { body: Buffer.from("x"), type: "application/zip", cookie });
       assert.equal(restore.status, role ? 403 : 401);
     }
-    assert.equal((await s.call("/intake/projects", undefined, "GET", await login("admin"))).status, 200);
+    const admin = await login("admin");
+    const p = await s.ok("/intake/projects", { name: "P" }, "POST", admin);
+    const file = await s.ok(`/intake/projects/${p.id}/sources`, { name: "c.csv", content: Buffer.from("Client\nSecretCo").toString("base64") }, "POST", admin);
+    let b = await s.ok(`/intake/projects/${p.id}/batches`, { name: "B", sourceIds: [file.id], fields: [fields[0]] }, "POST", admin);
+    await s.ok(`/intake/batches/${b.id}/run`, {}, "POST", admin);
+    for (let i = 0; i < 100 && b.status !== "awaiting-review"; i++) {
+      await wait(30);
+      b = await s.ok(`/intake/batches/${b.id}`, undefined, "GET", admin);
+    }
+    const done = await s.ok(`/intake/batches/${b.id}/finalize`, { version: b.version, createApp: { name: "Client app" } }, "POST", admin);
+    for (const role of ["viewer", "editor"]) {
+      const cookie = await login(role);
+      // With every field private, the existing app refuses non-admins outright.
+      assert.equal((await s.call(`/apps/${done.appId}`, undefined, "GET", cookie)).status, 403);
+      for (const route of ["/apps", `/apps/${done.appId}/log`, `/apps/${done.appId}/links`, `/apps/${done.appId}/options`])
+        assert.doesNotMatch(JSON.stringify((await s.call(route, undefined, "GET", cookie)).data), /SecretCo|c\.csv/, route);
+    }
   } finally {
     await s.stop();
   }
