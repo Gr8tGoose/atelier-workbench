@@ -167,6 +167,7 @@ export function registerWorkbench(server, { store, audit }) {
         ],
         stream: false,
         think: false,
+        ...(step.format ? { format: step.format } : {}),
         keep_alive: 0,
         // Refuse text that does not fit instead of silently dropping some.
         truncate: false,
@@ -195,7 +196,7 @@ export function registerWorkbench(server, { store, audit }) {
     return output;
   };
 
-  const saveArtifact = ({ name, content, format = "text", source }) => {
+  const saveArtifact = ({ name, content, format = "text", source, internal }) => {
     if (!FORMATS.includes(format))
       throw fail(`Format must be one of ${FORMATS.join(", ")}.`);
     if (store.list(ARTIFACTS).length >= LIMITS.artifacts)
@@ -206,6 +207,8 @@ export function registerWorkbench(server, { store, audit }) {
       content,
       format,
       ...(source ? { source } : {}),
+      // Built from client files: the UI should say so before any delivery.
+      ...(internal ? { internal: true } : {}),
       createdAt: stamp(),
     });
   };
@@ -447,6 +450,7 @@ export function registerWorkbench(server, { store, audit }) {
       const { name, content, format, source } = body(req);
       res.json(
         saveArtifact({
+          internal: body(req).internal === true,
           name: string(name, "Name", LIMITS.name).trim(),
           content: string(content, "Content", LIMITS.text),
           format,
@@ -527,4 +531,13 @@ export function registerWorkbench(server, { store, audit }) {
     }),
   );
   server.get(`${base}/runs`, (_req, res) => res.json(store.list(RUNS)));
+  // Shared with Intake Batch, so there is only ever one inference at a time.
+  return {
+    generate: (step, input, signal) =>
+      inTurn(() => generate(step, input, signal), signal),
+    models: async (signal) => (await localModels(signal)).map((m) => m.name),
+    saveArtifact,
+    getArtifact: (id) => store.get(ARTIFACTS, id),
+    aiBytes: LIMITS.aiBytes,
+  };
 }

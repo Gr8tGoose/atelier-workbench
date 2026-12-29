@@ -15,10 +15,10 @@ import { registerRecordApps } from "./record-apps.js";
 import { sharedAuth } from "./auth.js";
 import { registerWebTools } from "./web-tools.js";
 import { registerWorkbench } from "./workbench.js";
+import { registerIntake } from "./intake.js";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const store = openStore(
-  process.env.ATELIER_DATA_DIR || path.join(root, "data"),
-);
+const dataDir = process.env.ATELIER_DATA_DIR || path.join(root, "data");
+const store = openStore(dataDir);
 const port = Number(process.env.PORT) || 4391;
 const shared = process.env.ATELIER_SHARED === "1";
 const publicOrigin = shared
@@ -162,8 +162,15 @@ app.post(
     res.json(await previewDelivery(p.files, req.body.repository));
   }),
 );
-registerRecordApps(app, { store, root, createProject, audit });
-registerWorkbench(app, { store, audit });
+const records = registerRecordApps(app, { store, root, createProject, audit });
+const workbench = registerWorkbench(app, { store, audit });
+registerIntake(app, {
+  store,
+  dataDir,
+  audit,
+  ai: workbench,
+  createApp: records.createApp,
+});
 registerWebTools(app, { createProject });
 if (existsSync(path.join(root, "dist"))) {
   app.use(express.static(path.join(root, "dist")));
