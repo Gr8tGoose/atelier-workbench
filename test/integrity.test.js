@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseRecords, planMerge } from "../server/record-apps.js";
-import { csvText, validateRows } from "../shared/records.js";
+import { csvText, validateRows, calendarEvents, upcoming, icsText } from "../shared/records.js";
+import { openStore } from "../server/store.js";
 
 async function start(port, shared) {
   const dir = mkdtempSync(path.join(tmpdir(), "atelier-i-"));
@@ -33,7 +34,7 @@ async function start(port, shared) {
     await new Promise((r) => child.once("exit", r));
     rmSync(dir, { recursive: true, force: true });
   };
-  return { call, login, stop };
+  return { call, login, stop, dir };
 }
 const text = (id, label, extra = {}) => ({ id, label, type: "text", ...extra });
 const linkTo = (app, extra = {}) => ({ id: "l", label: "Ref", type: "link", link: { app, field: "k" }, ...extra });
@@ -104,4 +105,87 @@ test("roles cope with all-private apps and required private fields", async () =>
     assert.match(add.data.error, /admin/);
     assert.equal((await call(`/apps/${req.id}`, { version: 1, rows: [{ id: "1", values: { n: "Samuel" } }] }, "PUT", editor)).status, 200);
   } finally { await stop(); }
+});
+
+const parentAndChild = async (call) => {
+  const rows = [{ id: "a", values: { k: "A" } }, { id: "b", values: { k: "B" } }];
+  const p = (await call("/apps", { name: "Parent", fields: [text("k", "Key")], rows })).data;
+  const c = (await call("/apps", { name: "Child", fields: [linkTo(p.id)], rows: [{ id: "c", values: { l: "A" } }] })).data;
+  return { p, c, rows };
+};
+
+test("referenced records cannot be deleted or swapped for a new identity", async () => {
+  const { call, stop } = await start(4624);
+  try {
+    const { p, c, rows } = await parentAndChild(call);
+    const put = (next) => call(`/apps/${p.id}`, { version: 1, rows: next }, "PUT");
+    const gone = await put([rows[1]]);
+    assert.equal(gone.status, 400);
+    assert.match(gone.data.error, /linked/i);
+    assert.equal((await put([{ id: "new", values: { k: "A" } }, rows[1]])).status, 400);
+    assert.equal((await call(`/apps/${p.id}`)).data.version, 1);
+    // Unlinked records can still be deleted, and linked ones renamed.
+    assert.equal((await put([{ id: "a", values: { k: "C" } }])).status, 200);
+    assert.equal((await call(`/apps/${c.id}`)).data.rows[0].values.l, "C");
+  } finally { await stop(); }
+});
+
+test("restores that would orphan or re-point a link are refused", async () => {
+  const { call, stop } = await start(4625);
+  try {
+    const { p, c } = await parentAndChild(call);
+    await call(`/apps/${p.id}`, { version: 1, rows: [{ id: "a", values: { k: "C" } }, { id: "b", values: { k: "B" } }] }, "PUT");
+    const renamed = (await call(`/apps/${c.id}`)).data;
+    const restore = () =>
+      call(`/apps/${c.id}/restore`, { version: renamed.version, checkpoint: renamed.history[0].id });
+    const orphan = await restore();
+    assert.equal(orphan.status, 400);
+    assert.match(orphan.data.error, /link/i);
+    // "A" now exists again, but on a different record.
+    await call(`/apps/${p.id}`, { version: 2, rows: [{ id: "a", values: { k: "C" } }, { id: "b", values: { k: "A" } }] }, "PUT");
+    assert.equal((await restore()).status, 400);
+    const after = (await call(`/apps/${c.id}`)).data;
+    assert.equal(after.version, renamed.version);
+    assert.equal(after.history.length, renamed.history.length);
+    // A backup with a value the linked table does not hold is refused too.
+    const backup = (await call(`/apps/${c.id}/backup`)).data;
+    backup.app.rows[0].values.l = "Nope";
+    assert.equal((await call("/apps/restore-backup", backup)).status, 400);
+  } finally { await stop(); }
+});
+
+test("a failed dependent save rolls back the parent write and its log", async () => {
+  const { call, stop, dir } = await start(4626);
+  try {
+    const { p, c } = await parentAndChild(call);
+    // Corrupt the child so its cascaded save fails after the parent was written.
+    const store = openStore(dir);
+    const child = store.get("apps", c.id);
+    child.views = [{ id: "v", name: "Broken", layout: "table", filters: [], sortField: "missing" }];
+    store.save("apps", child);
+    const snapshot = () =>
+      JSON.stringify([store.get("apps", p.id), store.get("apps", c.id), store.get("logs", p.id), store.get("logs", c.id), store.list("activity")]);
+    const before = snapshot();
+    const result = await call(`/apps/${p.id}`, { version: 1, rows: [{ id: "a", values: { k: "C" } }, { id: "b", values: { k: "B" } }] }, "PUT");
+    assert.equal(result.status, 400);
+    assert.match(result.data.error, /view references/i);
+    assert.equal(snapshot(), before);
+    store.db.close();
+  } finally { await stop(); }
+});
+
+test("calendar downloads carry nothing from private fields", () => {
+  const app = {
+    fields: [
+      { id: "secretfield", label: "Private medical follow-up", type: "date", private: true },
+      { id: "d", label: "Review", type: "date" },
+    ],
+    rows: [{ id: "employee-4471", values: { secretfield: "2027-01-03", d: "2027-01-05" } }],
+  };
+  for (const events of [calendarEvents(app, 14, "2026-12-29"), upcoming(app, 14, "2026-12-29")]) {
+    const ics = icsText(app, events, () => "Reminder");
+    assert.match(ics, /20270105/);
+    for (const leak of ["medical", "20270103", "secretfield", "employee-4471"])
+      assert.ok(!ics.includes(leak), leak);
+  }
 });

@@ -342,6 +342,26 @@ export function upcoming(app, days = 14, today = localToday()) {
     )
     .sort((a, b) => a.date.localeCompare(b.date));
 }
+// Reminders that are safe to put in a calendar file.
+export function calendarEvents(app, days = 14, today = localToday()) {
+  const hidden = new Set(app.fields.filter((f) => f.private).map((f) => f.id));
+  // A private status must not decide what is listed.
+  const source = hidden.has(app.attention?.statusField)
+    ? { ...app, attention: null }
+    : app;
+  return upcoming(source, days, today).filter((e) => !e.field.private);
+}
+// Stable event identifier that does not spell out record or field names.
+function eventId(text) {
+  let a = 0x811c9dc5,
+    b = 0x01000193;
+  for (const c of text) {
+    const n = c.codePointAt(0);
+    a = Math.imul(a ^ n, 0x01000193);
+    b = Math.imul(b ^ n, 0x85ebca6b);
+  }
+  return [a, b].map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
 // All-day calendar events with an alert the day before.
 export function icsText(app, events, titleOf, stamp = new Date()) {
   const esc = (s) =>
@@ -355,11 +375,11 @@ export function icsText(app, events, titleOf, stamp = new Date()) {
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Atelier//Reminders//EN",
-    ...events.flatMap(({ row, field, date }) => {
+    ...events.filter((e) => !e.field.private).flatMap(({ row, field, date }) => {
       const summary = esc(`${titleOf(row)} (${field.label})`);
       return [
         "BEGIN:VEVENT",
-        `UID:${row.id}-${field.id}@atelier`,
+        `UID:${eventId(`${row.id}/${field.id}`)}@atelier`,
         `DTSTAMP:${now}`,
         `DTSTART;VALUE=DATE:${date.replaceAll("-", "")}`,
         fold(`SUMMARY:${summary}`),

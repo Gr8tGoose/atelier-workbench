@@ -433,34 +433,82 @@ export function registerRecordApps(
         .map((f) => ({ other, f })),
     );
   const keyValues = (app, field) => app.rows.map((r) => keyText(r.values[field]));
-  // A column that others link to must stay present, unambiguous and filled in.
-  const checkReferenced = (before, next) => {
+  // A column that others link to must stay present, unambiguous and filled in,
+  // and each linked value must stay with the record it already points at.
+  // `next` must still hold this table's own links as the client sent them.
+  const checkReferenced = (before, next, restoring = false) => {
     for (const { other, f } of linksTo(next)) {
+      // A restored self-link is checked against its own state by verifyRestore.
+      if (restoring && other.id === next.id) continue;
       const key = next.fields.find((x) => x.id === f.link.field);
       const from = `"${f.label}" in ${other.name}`;
       if (!key || key.type === "link")
         throw new Error(`${from} links to a field here, so it cannot be removed or turned into a link.`);
-      const now = keyValues(next, key.id);
-      const filled = now.filter(Boolean);
+      const filled = keyValues(next, key.id).filter(Boolean);
       if (new Set(filled).size !== filled.length)
         throw new Error(`${key.label} must stay unique because ${from} links to it.`);
-      const used = new Set(keyValues(other, f.id).filter(Boolean));
-      const byId = new Map(next.rows.map((r) => [r.id, keyText(r.values[key.id])]));
-      const present = new Set(filled);
+      const owners = new Map();
       for (const r of before.rows) {
-        const was = keyText(r.values[key.id]);
-        if (!used.has(was) || present.has(was)) {
-          // A removed record's key must not be handed to a different record.
-          if (used.has(was) && !byId.has(r.id)) {
-            const taker = next.rows.find((x) => keyText(x.values[key.id]) === was);
-            const old = before.rows.find((x) => x.id === taker.id);
-            if (keyText(old?.values[key.id]) !== was && old)
-              throw new Error(`${key.label}: a deleted record's value is still linked from ${from}.`);
-          }
+        const value = keyText(r.values[key.id]);
+        if (value) owners.set(value, [...(owners.get(value) || []), r.id]);
+      }
+      const byId = new Map(next.rows.map((r) => [r.id, keyText(r.values[key.id])]));
+      for (const value of new Set(keyValues(other, f.id).filter(Boolean))) {
+        const ids = owners.get(value);
+        if (!ids) continue;
+        // Older data may hold duplicates; then one of them has to keep the value.
+        if (ids.length > 1 ? ids.some((id) => byId.get(id) === value) : byId.get(ids[0]))
           continue;
-        }
-        if (byId.get(r.id) === "")
-          throw new Error(`${key.label} cannot be cleared while ${from} links to it.`);
+        throw new Error(
+          ids.length === 1 && byId.has(ids[0])
+            ? `${key.label} cannot be cleared while ${from} is linked to it.`
+            : `${from} is still linked to a record you are removing. Reassign or clear those links first.`,
+        );
+      }
+    }
+  };
+  // Which record each linked value points at, saved with a checkpoint.
+  const linkRefs = (app, targets) =>
+    Object.fromEntries(
+      app.fields
+        .filter((f) => f.type === "link")
+        .map((f) => {
+          const target =
+            targets[f.link.app] ||
+            (f.link.app === app.id ? app : store.get("apps", f.link.app));
+          const ids = new Map(
+            (target?.rows || []).map((r) => [keyText(r.values[f.link.field]), r.id]),
+          );
+          return [
+            f.id,
+            Object.fromEntries(
+              app.rows
+                .map((r) => keyText(r.values[f.id]))
+                .filter((v) => v && ids.has(v))
+                .map((v) => [v, ids.get(v)]),
+            ),
+          ];
+        }),
+    );
+  // A restored link must resolve, and to the same record when that was recorded.
+  const verifyRestore = (next, refs) => {
+    for (const f of next.fields.filter((f) => f.type === "link")) {
+      const target = f.link.app === next.id ? next : store.get("apps", f.link.app);
+      const key = target?.fields.find((x) => x.id === f.link.field);
+      if (!key || key.type === "link")
+        throw new Error(`Cannot restore: the link "${f.label}" has no table or field to point at.`);
+      for (const r of next.rows) {
+        const value = keyText(r.values[f.id]);
+        if (!value) continue;
+        const found = target.rows.filter((x) => keyText(x.values[key.id]) === value);
+        if (found.length !== 1)
+          throw new Error(
+            `Cannot restore: link "${f.label}" value "${value}" does not match one record in ${target.name}.`,
+          );
+        if (refs && refs[f.id]?.[value] !== found[0].id)
+          throw new Error(
+            `Cannot restore: link "${f.label}" value "${value}" now belongs to a different record in ${target.name}.`,
+          );
       }
     }
   };
@@ -480,7 +528,8 @@ export function registerRecordApps(
   const rewrite = (app, rows, before, next) => {
     for (const f of app.fields.filter((f) => f.type === "link" && f.link.app === next.id)) {
       const map = renames(before, next, f.link.field);
-      if (map.size)
+      // Leave untouched tables alone: no new version or checkpoint.
+      if (rows.some((r) => map.has(keyText(r.values[f.id]))))
         rows = rows.map((r) =>
           map.has(keyText(r.values[f.id]))
             ? { ...r, values: { ...r.values, [f.id]: map.get(keyText(r.values[f.id])) } }
@@ -494,7 +543,11 @@ export function registerRecordApps(
     for (const other of store.list("apps")) {
       if (other.id === next.id) continue;
       const rows = rewrite(other, other.rows, before, next);
-      if (rows !== other.rows) save(other, { ...other, rows }, "Linked record renamed", by);
+      // The checkpoint records links as they were before this table changed.
+      if (rows !== other.rows)
+        save(other, { ...other, rows }, "Linked record renamed", by, false, {
+          [next.id]: before,
+        });
     }
   };
   // All writes in one save, cascades included, succeed or fail together.
@@ -519,12 +572,14 @@ export function registerRecordApps(
     }
   };
   const save = (...args) => atomically(() => write(...args));
-  const write = (before, next, label, by = "local", restoring = false) => {
+  const write = (before, next, label, by = "local", restoring = false, targets = {}) => {
     configCheck(next);
+    checkReferenced(before, next, restoring);
     // A table that links to itself is renamed along with its own keys.
-    next.rows = rewrite(next, next.rows, before, next);
-    checkReferenced(before, next);
-    if (!restoring) checkLinks(before, next);
+    if (!restoring) {
+      next.rows = rewrite(next, next.rows, before, next);
+      checkLinks(before, next);
+    }
     next.history = [
       {
         id: randomUUID(),
@@ -538,6 +593,7 @@ export function registerRecordApps(
           rows: before.rows,
           views: before.views,
           attention: before.attention,
+          refs: linkRefs(before, targets),
         }),
       },
       ...(before.history || []).map(({ state, ...h }) =>
@@ -733,7 +789,10 @@ export function registerRecordApps(
       version(a, req.body.version);
       const h = a.history.find((h) => h.id === req.body.checkpoint);
       if (!h) throw new Error("Checkpoint unavailable.");
-      res.json(save(a, { ...a, ...unpack(h) }, `Restored ${h.label}`, who(req), true));
+      const { refs, ...state } = unpack(h);
+      const next = configCheck({ ...a, ...state });
+      verifyRestore(next, refs);
+      res.json(save(a, next, `Restored ${h.label}`, who(req), true));
     }),
   );
   server.post(
@@ -748,7 +807,7 @@ export function registerRecordApps(
         }),
         req.body.keyField,
       );
-      checkReferenced(a, { ...a, rows: rewrite(a, plan.rows, a, { ...a, rows: plan.rows }) });
+      checkReferenced(a, { ...a, rows: plan.rows });
       const id = randomUUID();
       store.save("mergePlans", {
         id,
@@ -817,11 +876,17 @@ export function registerRecordApps(
       });
       // Links may point at tables that do not exist in this workspace.
       // The raw fields still say which "private" flags were only inherited.
-      a.fields = a.fields.map((f, i) =>
-        f.type === "link" && !store.get("apps", f.link.app)
-          ? { id: f.id, label: f.label, type: "text", required: f.required, options: [], ...(f.private ? { private: true } : {}) }
-          : validateFields([ownPrivacy(b.app.fields[i])])[0],
-      );
+      a.fields = a.fields.map((f, i) => {
+        // The restored copy links to itself, not to the app it was copied from.
+        if (f.type === "link" && f.link.app === b.app.id)
+          f = { ...f, link: { ...f.link, app: a.id } };
+        if (f.type === "link" && f.link.app !== a.id && !store.get("apps", f.link.app))
+          // Its source is unknown, so the copied values stay private.
+          return { id: f.id, label: f.label, type: "text", required: f.required, options: [], private: true };
+        const own = validateFields([ownPrivacy(b.app.fields[i])])[0];
+        return f.type === "link" ? { ...own, link: f.link } : own;
+      });
+      verifyRestore(a);
       store.save("apps", a);
       audit("app", `Restored backup · ${a.name}`);
       res.json(exposed(a));

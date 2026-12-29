@@ -1014,7 +1014,7 @@ export function Workspace({
           </div>
         )}
         {view.layout === "calendar" && calendarField && (
-          <>
+          <div className="r-cal-wrap">
             <Field label="Date field">
               <select
                 value={calendarField.id}
@@ -1034,7 +1034,7 @@ export function Workspace({
               titleOf={titleOf}
               onOpen={edit}
             />
-          </>
+          </div>
         )}
         {view.layout === "dashboard" && (
           <div className="r-dashboard">

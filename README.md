@@ -56,7 +56,7 @@ GitHub delivery requires GitHub CLI (`gh auth login`) on the host. Credentials s
 - **Calendar view** for any date field, a "coming up" list, and an .ics download with day-before alerts. Atelier does not send email or push notifications.
 - **Private fields** are left out of app and CSV exports unless you tick them. A link that copies a private column is treated as private too.
 - **Templates** for applicant tracking, onboarding and certification expirations.
-- **Linked tables:** make a field type `link` and point it at a unique field in another app. Renaming the target value updates the links. A linked column must stay unique and filled in. Exports keep the text only.
+- **Linked tables:** make a field type `link` and point it at a unique field in another app. Renaming the target value updates the links. A linked column must stay unique and filled in, a linked record cannot be deleted until its links are cleared, and a restore that would break or re-point a link is refused. Calendar files never include private dates. Exports keep the text only.
 - **Change log** per record (workspace only, last 5,000 entries per app).
 - **Shared mode** with accounts, below.
 
