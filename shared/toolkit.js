@@ -1,3 +1,5 @@
+import { CSV_GUARD } from "./records.js";
+
 export const tools = [
   ["trim", "Clean whitespace", "Text", "Trim lines and remove empty rows."],
   [
@@ -74,7 +76,11 @@ export const tools = [
     "Count words, lines, characters and reading time.",
   ],
 ];
-export function readCSV(text) {
+const unguard = (v) =>
+  v.startsWith(CSV_GUARD) ? v.slice(CSV_GUARD.length) : v;
+export function readCSV(source) {
+  // Excel writes a byte-order mark, sometimes in front of a quoted header.
+  const text = source.replace(/^\uFEFF/, "");
   const rows = [];
   let row = [],
     cell = "",
@@ -96,6 +102,8 @@ export function readCSV(text) {
       if (cell || closed) throw Error("Unexpected quote in CSV.");
       quoted = true;
     } else if (c === "," || c === "\n" || c === "\r") {
+      // A blank line is not a record; ",," and "" are.
+      if (c !== "," && !row.length && !cell && !closed) continue;
       row.push(cell);
       cell = "";
       closed = false;
@@ -112,26 +120,28 @@ export function readCSV(text) {
   if (quoted) throw Error("A quoted CSV cell was not closed.");
   if (cell || row.length || closed) rows.push([...row, cell]);
   if (!rows.length) throw Error("The CSV is empty.");
-  const headers = rows
-    .shift()
-    .map((x, i) => (i === 0 ? x.replace(/^\uFEFF/, "") : x));
+  const headers = rows.shift().map(unguard);
   if (
     headers.some((x) => !x.trim()) ||
     new Set(headers).size !== headers.length
   )
     throw Error("CSV headers must be nonempty and unique.");
-  return rows
-    .filter((r) => r.some((x) => x !== ""))
-    .map((r, i) => {
-      if (r.length !== headers.length)
-        throw Error(
-          `CSV row ${i + 2} has ${r.length} cells; expected ${headers.length}.`,
-        );
-      return Object.fromEntries(headers.map((h, j) => [h, r[j]]));
-    });
+  return rows.map((r, i) => {
+    if (r.length !== headers.length)
+      throw Error(
+        `CSV row ${i + 2} has ${r.length} cells; expected ${headers.length}.`,
+      );
+    return Object.fromEntries(headers.map((h, j) => [h, unguard(r[j])]));
+  });
 }
-const guard = (value) =>
-  /^[=+\-@\t\r\n]/.test(value) ? "'\u200B" + value : value;
+// Same reversible formula guard as app exports. Real numbers are left alone.
+const guard = (v) => {
+  const s = String(v ?? "");
+  return typeof v !== "number" &&
+    (/^[=+\-@\t\r\n]/.test(s) || s.startsWith(CSV_GUARD))
+    ? CSV_GUARD + s
+    : s;
+};
 export function writeCSV(data) {
   if (
     !Array.isArray(data) ||
@@ -140,19 +150,78 @@ export function writeCSV(data) {
   )
     throw Error("Use a nonempty JSON array of flat records.");
   const headers = [...new Set(data.flatMap(Object.keys))];
+  if (!headers.length) throw Error("These records have no fields.");
   const quote = (v) => {
     if (v && typeof v === "object")
       throw Error("Nested values need to be flattened before CSV export.");
-    return '"' + guard(String(v ?? "")).replaceAll('"', '""') + '"';
+    return '"' + guard(v).replaceAll('"', '""') + '"';
   };
-  return [headers, ...data.map((r) => headers.map((h) => r[h] ?? ""))]
+  return [
+    headers,
+    ...data.map((r) => headers.map((h) => (Object.hasOwn(r, h) ? r[h] : ""))),
+  ]
     .map((r) => r.map(quote).join(","))
     .join("\r\n");
+}
+// JSON is re-laid out from its own tokens, so numbers, key order and repeated
+// keys come through exactly as written.
+const tokens = (input) => {
+  JSON.parse(input);
+  return input.match(/"(?:[^"\\]+|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g);
+};
+function layout(input, indent) {
+  const list = tokens(input);
+  let out = "",
+    depth = 0;
+  const line = () => (indent ? "\n" + "  ".repeat(depth) : "");
+  list.forEach((t, i) => {
+    if (t === "{" || t === "[") {
+      if (++depth > 100) throw Error("JSON is nested more than 100 levels.");
+      out += t + (list[i + 1] === "}" || list[i + 1] === "]" ? "" : line());
+    } else if (t === "}" || t === "]") {
+      depth--;
+      out += (list[i - 1] === "{" || list[i - 1] === "[" ? "" : line()) + t;
+    } else if (t === ",") out += t + line();
+    else if (t === ":") out += indent ? ": " : ":";
+    else out += t;
+  });
+  return out;
+}
+const decimal = (s) => {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(s);
+  if (!m) return null;
+  const digits = (m[2] + (m[3] || "")).replace(/^0+/, "");
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  if (!end) return "0";
+  const exponent = Number(m[4] || 0) - (m[3]?.length || 0) + digits.length - end;
+  return `${m[1]}${digits.slice(0, end)}e${exponent}`;
+};
+// Parses only when nothing would be rounded or overwritten.
+export function parseExact(input) {
+  const list = tokens(input);
+  const open = [];
+  list.forEach((t, i) => {
+    if (t === "{") open.push(new Set());
+    else if (t === "[") open.push(null);
+    else if (t === "}" || t === "]") open.pop();
+    else if (t[0] === '"' && list[i + 1] === ":") {
+      const key = JSON.parse(t);
+      if (open.at(-1).has(key))
+        throw Error(`JSON repeats the key "${key.slice(0, 60)}".`);
+      open.at(-1).add(key);
+    } else if (/^-?\d/.test(t) && decimal(t) !== decimal(String(Number(t))))
+      throw Error(
+        `The number ${t.slice(0, 40)} would be rounded. Put it in quotes to keep it exact.`,
+      );
+  });
+  return JSON.parse(input);
 }
 export function transform(operation, input) {
   if (typeof input !== "string" || input.length > 200000)
     throw Error("Use text below 200,000 characters.");
   const lines = input.split(/\r?\n/);
+  const rows = input.replace(/(\r?\n)+$/, "").split(/\r?\n/);
   switch (operation) {
     case "trim":
       return lines
@@ -160,21 +229,21 @@ export function transform(operation, input) {
         .filter(Boolean)
         .join("\n");
     case "dedupe":
-      return [...new Set(lines)].join("\n");
+      return [...new Set(rows)].join("\n");
     case "sort":
-      return lines
+      return rows
         .sort((a, b) =>
           a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
         )
         .join("\n");
     case "json-format":
-      return JSON.stringify(JSON.parse(input), null, 2);
+      return layout(input, true);
     case "json-minify":
-      return JSON.stringify(JSON.parse(input));
+      return layout(input, false);
     case "csv-to-json":
       return JSON.stringify(readCSV(input), null, 2);
     case "json-to-csv":
-      return writeCSV(JSON.parse(input));
+      return writeCSV(parseExact(input));
     case "extract-emails":
       return [
         ...new Set(
@@ -188,13 +257,15 @@ export function transform(operation, input) {
     case "url-decode":
       return decodeURIComponent(input);
     case "base64-encode":
+      if (!input.isWellFormed())
+        throw Error("The text contains a broken Unicode character.");
       return btoa(
         Array.from(new TextEncoder().encode(input), (b) =>
           String.fromCharCode(b),
         ).join(""),
       );
     case "base64-decode":
-      return new TextDecoder("utf-8", { fatal: true }).decode(
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
         Uint8Array.from(atob(input.trim()), (c) => c.charCodeAt(0)),
       );
     case "slug":
@@ -203,8 +274,9 @@ export function transform(operation, input) {
           s
             .normalize("NFKD")
             .replace(/[\u0300-\u036f]/g, "")
+            .normalize("NFC")
             .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
             .replace(/^-|-$/g, ""),
         )
         .join("\n");
