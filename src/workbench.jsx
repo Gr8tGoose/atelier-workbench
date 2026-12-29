@@ -28,13 +28,16 @@ import {
   Square,
   Trash2,
   Files,
+  ClipboardList,
 } from "lucide-react";
 import { FilesStudio } from "./files-studio.jsx";
+import { Intake } from "./intake.jsx";
 import { request, download, Btn, Field, Modal } from "./records-ui.jsx";
 import { tools, transform, formatOf } from "../shared/toolkit.js";
 
 export const sections = [
   ["home", "Command center", Command],
+  ["intake", "Intake Batch", ClipboardList],
   ["ai", "AI studio", Sparkles],
   ["automate", "Automations", Workflow],
   ["tools", "Toolbox", Braces],
@@ -80,7 +83,15 @@ const localOperations = tools.filter((t) =>
   ].includes(t[0]),
 );
 const date = (value) => (value ? new Date(value).toLocaleString() : "—");
-export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
+export function Workbench({
+  page,
+  navigate,
+  apps,
+  onImport,
+  onOpenApp,
+  seed,
+  setSeed,
+}) {
   const [artifacts, setArtifacts] = useState([]),
     [flows, setFlows] = useState([]),
     [runs, setRuns] = useState([]),
@@ -370,6 +381,16 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
       setActive(null);
     }
   };
+  if (page === "intake")
+    return (
+      <Intake
+        onOpenApp={onOpenApp}
+        handoff={(target, draft) => {
+          setSeed(draft);
+          navigate(target);
+        }}
+      />
+    );
   if (page === "files")
     return (
       <FilesStudio
@@ -414,8 +435,12 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                 the result into something useful.
               </p>
               <div className="r-actions">
-                <Btn primary icon={Sparkles} onClick={() => navigate("ai")}>
-                  Open AI studio
+                <Btn
+                  primary
+                  icon={ClipboardList}
+                  onClick={() => navigate("intake")}
+                >
+                  Start Intake Batch
                 </Btn>
                 <Btn icon={Workflow} onClick={() => navigate("automate")}>
                   Build a workflow
@@ -492,6 +517,13 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
           </div>
           <div className="w-category-grid">
             {[
+              [
+                "intake",
+                ClipboardList,
+                "Intake Batch",
+                "Turn project files into source-backed records, a reviewed report and a finished delivery pack.",
+                "FROM FILES TO FINISHED WORK",
+              ],
               [
                 "ai",
                 Sparkles,

@@ -201,6 +201,10 @@ function initialTemplate(t) {
 }
 const guides = [
   [
+    "Run an Intake Batch",
+    "Create an intake project and add UTF-8 text, CSV or text-based PDF files. Originals stay preserved. Preview delivery names, choose requested fields or a saved recipe, then run extraction. CSV values are mapped directly; documents use local AI with checked source quotes. Review values beside page/line evidence, correct mistakes and fill required fields or exclude records. Finalize explicitly to create a real data app and prepare a report, action list and draft reply. Download a ZIP with original copies only when selected. Save outputs to the library or send reviewed records into AI and automations. No messages are sent automatically. Scans need OCR before import; this release does not pretend to read images. Back up the whole intake project to preserve its sources and state.",
+  ],
+  [
     "Prepare files in bulk",
     "File studio accepts up to 100 files and 25 MB per batch. Choose a prefix, literal find/replace, numbering or lowercase names, then review the new names. Download renamed ZIP creates a package without changing the originals. Repeated names and unsafe paths block packaging. Combine supported text files with headings, then review them in Toolbox or AI. Combining text is limited to 200 KB and AI has its own smaller context limit.",
   ],
@@ -483,6 +487,10 @@ function Studio({ session }) {
               navigate={navigate}
               apps={apps}
               onImport={importOutput}
+              onOpenApp={async (id) => {
+                await refresh();
+                await open(id);
+              }}
               seed={seed}
               setSeed={setSeed}
             />
