@@ -32,6 +32,7 @@ import { toBase64 } from "./extras.jsx";
 import { readCSV } from "../shared/toolkit.js";
 import "./intake.css";
 
+const defaultDraft = "Hello,\n\nWe reviewed these files for {{project}}:\n{{files}}\n\nStill needed:\n{{missing}}\n\nThank you.";
 const templates = [
   {
     name: "Project brief",
@@ -56,7 +57,7 @@ const stamp = (value) => (value ? new Date(value).toLocaleString() : "");
 const formatSize = (value) =>
   value >= 1000000
     ? (value / 1000000).toFixed(1) + " MB"
-    : Math.round(value / 1000) + " KB";
+    : Math.max(1, Math.ceil(value / 1000)) + " KB";
 const activeBatch = (b) => b?.status === "running";
 const valuesJSON = (b) =>
   JSON.stringify(
@@ -83,7 +84,7 @@ async function downloadURL(url, name) {
   download(name, await response.blob(), "application/zip");
 }
 
-export function Intake({ onOpenApp, handoff }) {
+export function Intake({ onOpenApp, handoff, onDirtyChange }) {
   const [projects, setProjects] = useState([]),
     [detail, setDetail] = useState(null),
     [batch, setBatch] = useState(null),
@@ -101,9 +102,7 @@ export function Intake({ onOpenApp, handoff }) {
     [fields, setFields] = useState(fieldsFor(templates[0].labels)),
     [columns, setColumns] = useState({}),
     [headers, setHeaders] = useState({}),
-    [draft, setDraft] = useState(
-      "Thank you for the source material. The attached report contains the reviewed information and next actions.",
-    ),
+    [draft, setDraft] = useState(defaultDraft),
     [selectedSource, setSelectedSource] = useState(null),
     [sourceText, setSourceText] = useState(null),
     [sourceQuery, setSourceQuery] = useState(""),
@@ -116,6 +115,7 @@ export function Intake({ onOpenApp, handoff }) {
     [createDataApp, setCreateDataApp] = useState(true),
     [appName, setAppName] = useState(""),
     [originals, setOriginals] = useState([]),
+    [aiPart, setAiPart] = useState(0),
     [recipeName, setRecipeName] = useState(""),
     [showRecipe, setShowRecipe] = useState(false),
     [sourceName, setSourceName] = useState(""),
@@ -144,6 +144,12 @@ export function Intake({ onOpenApp, handoff }) {
       setUploadMessage("");
     }
   };
+  useEffect(() => {
+    onDirtyChange?.(reviewDirty);
+    const protect = (event) => { if (reviewDirty) { event.preventDefault(); event.returnValue = ""; } };
+    window.addEventListener("beforeunload", protect);
+    return () => { window.removeEventListener("beforeunload", protect); onDirtyChange?.(false); };
+  }, [reviewDirty, onDirtyChange]);
   const refresh = async () => {
     setProjects(await request("/intake/projects"));
   };
@@ -155,11 +161,21 @@ export function Intake({ onOpenApp, handoff }) {
   const loadBatch = async (id, move = false) => {
     const next = await request("/intake/batches/" + id);
     setBatch(next);
-    if (move) setPage(next.status === "completed" ? "deliver" : "review");
+    setOriginals([]);
+    setAiPart(0);
+    if (move) { setSelectedSource(null); setSourceText(null); setSourceQuery(""); setPage(next.status === "completed" ? "deliver" : "review"); }
     return next;
   };
   const selectProject = async (id) => {
     selectedId.current = id;
+    setFields(fieldsFor(templates[0].labels));
+    setDraft(defaultDraft);
+    setColumns({});
+    setRecipeName("");
+    setSourceQuery("");
+    setRecordValues({});
+    setCreateDataApp(true);
+    setAcknowledge(false);
     setDetail(null);
     setBatch(null);
     setSelectedRecord(null);
@@ -198,10 +214,18 @@ export function Intake({ onOpenApp, handoff }) {
     setSourceText(null);
     const source = sources.find((s) => s.id === id);
     setSourceName(source?.exportName || source?.name || "");
-    const text = await request("/intake/sources/" + id + "/text");
-    setSourceText({ ...text, focus: evidence });
+    try {
+      const text = await request("/intake/sources/" + id + "/text");
+      setSourceText({ ...text, focus: evidence });
+    } catch (e) {
+      setSourceText({ pages: [], error: e.message });
+      throw e;
+    }
   };
   const readRecord = (record) => {
+    setSelectedSource(null);
+    setSourceText(null);
+    setSourceQuery("");
     setSelectedRecord(record.id);
     setRecordValues(
       Object.fromEntries(
@@ -259,10 +283,10 @@ export function Intake({ onOpenApp, handoff }) {
   }, [batch?.id, batch?.version, selectedRecord]);
   const upload = async (files) => {
     if (!project || !files.length) return;
-    const supported = /\.(txt|md|csv|pdf)$/i;
+    const supported = /\.(txt|md|log|csv|pdf)$/i;
     for (const file of files) {
       if (!supported.test(file.name))
-        throw Error(`${file.name}: choose TXT, MD, CSV or a text-based PDF.`);
+        throw Error(`${file.name}: choose TXT, MD, LOG, CSV or a text-based PDF.`);
       if (file.size > 5000000)
         throw Error(`${file.name} exceeds the 5 MB file limit.`);
     }
@@ -317,7 +341,7 @@ export function Intake({ onOpenApp, handoff }) {
       name: batchName.trim() || project.name + " intake",
       sourceIds: included.map((s) => s.id),
       fields,
-      columns,
+      columns: Object.fromEntries(Object.entries(columns).filter(([, value]) => value)),
       model: hasAI ? model : undefined,
       draftTemplate: draft,
     });
@@ -362,6 +386,19 @@ export function Intake({ onOpenApp, handoff }) {
     ),
     warnings = batch?.warnings || [],
     rejected = batch?.rejected || [];
+  const aiParts = [];
+  let partRows = [], first = 1;
+  const rows = JSON.parse(valuesJSON(batch));
+  for (const row of rows) {
+    if (partRows.length && new TextEncoder().encode(JSON.stringify([...partRows, row], null, 2)).length > 5000) {
+      aiParts.push({content: JSON.stringify(partRows, null, 2), first, last: first + partRows.length - 1});
+      first += partRows.length; partRows = [];
+    }
+    partRows.push(row);
+  }
+  if (partRows.length) aiParts.push({content: JSON.stringify(partRows, null, 2), first, last: first + partRows.length - 1});
+  const aiSelection = aiParts[Math.min(aiPart, Math.max(0, aiParts.length - 1))];
+  const aiOversized = aiSelection && new TextEncoder().encode(aiSelection.content).length > 5000;
   const finalize = async () => {
     const result = await request(`/intake/batches/${batch.id}/finalize`, {
       version: batch.version,
@@ -381,7 +418,7 @@ export function Intake({ onOpenApp, handoff }) {
       kinds: ["report", "actions", "draft"],
     });
     setNotice(
-      "Reviewed report, actions and draft saved to the output library.",
+      "Reviewed report, actions and draft saved as internal outputs in the library. Review them before sharing.",
     );
   };
   const exportBatch = () =>
@@ -436,7 +473,7 @@ export function Intake({ onOpenApp, handoff }) {
           {project && (
             <Btn
               icon={ArrowLeft}
-              disabled={busy}
+              disabled={busy || reviewDirty}
               onClick={() => {
                 selectedId.current = null;
                 setDetail(null);
@@ -449,7 +486,7 @@ export function Intake({ onOpenApp, handoff }) {
           )}
           <Btn
             icon={Plus}
-            disabled={busy}
+            disabled={busy || reviewDirty}
             onClick={() => {
               setNewName("");
               setShowNew(true);
@@ -561,10 +598,7 @@ export function Intake({ onOpenApp, handoff }) {
                   </span>
                   <ArrowUpRight size={17} />
                   <h3>{p.name}</h3>
-                  <p>
-                    {p.sourceCount ?? "Saved"} sources ·{" "}
-                    {p.batchCount ?? "reviewed"} batches
-                  </p>
+                  <p>Sources, recipes and reviewed batches</p>
                   <small>Updated {stamp(p.updatedAt || p.createdAt)}</small>
                 </button>
               ))}
@@ -607,6 +641,7 @@ export function Intake({ onOpenApp, handoff }) {
               Back up project
             </Btn>
           </div>
+          <p className="w-fine">Project backups contain original sources, recipes and batch reviews. Created data apps and library outputs need a full installation data backup.</p>
           <nav className="ib-stages" aria-label="Intake stages">
             {[
               ["sources", "Sources", Files],
@@ -655,7 +690,7 @@ export function Intake({ onOpenApp, handoff }) {
                     <input
                       aria-label="Add intake source files"
                       type="file"
-                      accept=".txt,.md,.csv,.pdf"
+                      accept=".txt,.md,.log,.csv,.pdf"
                       multiple
                       disabled={busy || sources.length >= 25}
                       onChange={(e) => {
@@ -816,11 +851,16 @@ export function Intake({ onOpenApp, handoff }) {
                       <button
                         onClick={() => {
                           const headers = csvColumns.slice(0, 12);
-                          const next = fieldsFor(headers);
+                          const used = new Set(["source file"]);
+                          const next = fieldsFor(headers.map(header => {
+                            let label = header.trim().slice(0,70), suffix = 1;
+                            while (used.has(label.toLowerCase())) label = header.trim().slice(0,60) + " (imported " + suffix++ + ")";
+                            used.add(label.toLowerCase()); return label;
+                          }));
                           setFields(next);
                           setColumns(
                             Object.fromEntries(
-                              next.map((f) => [f.id, f.label]),
+                              next.map((f, i) => [f.id, headers[i]]),
                             ),
                           );
                         }}
@@ -863,7 +903,7 @@ export function Intake({ onOpenApp, handoff }) {
                       rows={5}
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      maxLength={8000}
+                      maxLength={4000}
                     />
                   </Field>
                   <p className="w-fine">
@@ -1237,10 +1277,22 @@ export function Intake({ onOpenApp, handoff }) {
                                         ? "AI · source matched"
                                         : cell.origin === "csv"
                                           ? "Exact CSV value"
-                                          : "Not found"}
+                                          : cell.candidates?.length ? "Conflicting values · choose one" : "Not found"}
                                   </span>
                                 </div>
                                 <div className="ib-evidence">
+                                  {cell.candidates?.length > 1 && <div className="ib-candidates">
+                                    <strong>Conflicting source values</strong>
+                                    {cell.candidates.map((candidate, index) => <div key={index}>
+                                      <blockquote>{candidate.value}</blockquote>
+                                      <small>Page {candidate.evidence?.page} · line {candidate.evidence?.line}: {candidate.evidence?.quote}</small>
+                                      <button disabled={busy || batch.status !== "awaiting-review"} onClick={() => {
+                                        setRecordValues({...recordValues, [field.id]: candidate.value});
+                                        setReviewDirty(true);
+                                        run(() => showSource(selected.sourceId, candidate.evidence));
+                                      }}>Choose this value</button>
+                                    </div>)}
+                                  </div>}
                                   {evidence ? (
                                     <>
                                       <div>
@@ -1363,11 +1415,11 @@ export function Intake({ onOpenApp, handoff }) {
                     {reviewedRows.length} reviewed records · {batch.name}
                   </p>
                 </div>
-                {batch.appId && (
+                {batch.finalized?.appId && (
                   <Btn
                     primary
                     icon={Database}
-                    onClick={() => onOpenApp(batch.appId)}
+                    onClick={() => onOpenApp(batch.finalized?.appId)}
                   >
                     Open data app
                   </Btn>
@@ -1383,7 +1435,7 @@ export function Intake({ onOpenApp, handoff }) {
                   </p>
                   <div className="ib-original-picks">
                     {sources
-                      .filter((s) => (batch.sourceIds || []).includes(s.id))
+                      .filter((s) => (batch.sources || []).some((entry) => entry.sourceId === s.id))
                       .map((s) => (
                         <label key={s.id}>
                           <input
@@ -1432,21 +1484,30 @@ export function Intake({ onOpenApp, handoff }) {
                     >
                       Save report, actions & draft to library
                     </Btn>
-                    {batch.appId && (
+                    {batch.finalized?.appId && (
                       <Btn
                         icon={Database}
-                        onClick={() => onOpenApp(batch.appId)}
+                        onClick={() => onOpenApp(batch.finalized?.appId)}
                       >
                         Open linked data app
                       </Btn>
                     )}
+                    <Field label="Records to send to AI">
+                      <select value={Math.min(aiPart, Math.max(0, aiParts.length-1))} onChange={e => setAiPart(Number(e.target.value))}>
+                        {aiParts.map((part, i) => <option key={i} value={i}>Records {part.first}–{part.last} of {rows.length}</option>)}
+                      </select>
+                    </Field>
+                    <p className="w-fine">AI handoff uses whole records in small parts. Process each part separately. {aiOversized ? "This record alone exceeds the local AI limit; shorten a copy or use the downloaded JSON." : "Automation and the delivery pack use all included records."}</p>
                     <Btn
                       icon={Sparkles}
+                      disabled={!aiSelection || aiOversized}
                       onClick={() =>
                         handoff("ai", {
-                          content: valuesJSON(batch),
+                          content: aiSelection.content,
                           format: "json",
                           name: batch.name + " reviewed records",
+                          intakeBatch: true,
+                          internal: true,
                         })
                       }
                     >
@@ -1454,16 +1515,20 @@ export function Intake({ onOpenApp, handoff }) {
                     </Btn>
                     <Btn
                       icon={Workflow}
+                      disabled={valuesJSON(batch).length > 200000}
                       onClick={() =>
                         handoff("automate", {
                           content: valuesJSON(batch),
                           format: "json",
                           name: batch.name + " reviewed records",
+                          intakeBatch: true,
+                          internal: true,
                         })
                       }
                     >
                       Use reviewed records in an automation
                     </Btn>
+                    <p className="w-fine">Automations store a copy of their input and support up to 200,000 characters. Larger batches can be exported as JSON.</p>
                     <Btn
                       icon={ArrowRight}
                       onClick={() => handoff("library", null)}
@@ -1524,6 +1589,7 @@ export function Intake({ onOpenApp, handoff }) {
           title="Create an intake project"
           onClose={() => !busy && setShowNew(false)}
         >
+          {error && <p className="w-alert" role="alert">{error}</p>}
           <p>
             Keep source files, extraction recipes, reviews and delivery packs
             together.
@@ -1566,6 +1632,7 @@ export function Intake({ onOpenApp, handoff }) {
           title="Save an intake recipe"
           onClose={() => !busy && setShowRecipe(false)}
         >
+          {error && <p className="w-alert" role="alert">{error}</p>}
           <Field label="Recipe name">
             <input
               value={recipeName}
@@ -1602,6 +1669,7 @@ export function Intake({ onOpenApp, handoff }) {
           title="Finalize your reviewed batch"
           onClose={() => !busy && setShowFinish(false)}
         >
+          {error && <p className="w-alert" role="alert">{error}</p>}
           <p>
             You are accepting {reviewedRows.length} records. Check the values
             and their evidence before finalizing. AI interpretation can still be
@@ -1624,6 +1692,7 @@ export function Intake({ onOpenApp, handoff }) {
               />
             </Field>
           )}
+          <p className="w-fine">{createDataApp ? "New data-app fields start private. An administrator can change field visibility in its settings." : "This closes the batch without a linked data app. To create one later, run a new batch."}</p>
           <label className="ib-check">
             <input
               type="checkbox"
@@ -1667,6 +1736,12 @@ function SourcePanel({
   compact = false,
 }) {
   const source = sources.find((s) => s.id === sourceId);
+  const panelRef = useRef(null);
+  useEffect(() => {
+    const panel = panelRef.current;
+    const match = panel?.querySelector(".ib-source-line.match");
+    if (panel && match) panel.scrollTop = Math.max(0, match.offsetTop - panel.offsetTop - 30);
+  }, [text]);
   return (
     <div className={"ib-source-panel w-panel" + (compact ? " compact" : "")}>
       <div className="w-section">
@@ -1731,10 +1806,11 @@ function SourcePanel({
             <p>Loading source text…</p>
           ) : !text.pages?.length ? (
             <p className="w-error-text">
-              No supported text was extracted from this source.
+              {text.error || source.problem || "No supported text was extracted from this source."}
             </p>
           ) : (
-            <div className="ib-source-pages">
+            <div className="ib-source-pages" ref={panelRef}>
+              {text.focus?.row && <p className="w-fine">CSV record {text.focus.row} · column {text.focus.column}. Row numbers refer to parsed records; quoted multiline cells may span several text lines.</p>}
               {text.pages.map((page, i) => (
                 <section key={i}>
                   <h4>Page {page.page || i + 1}</h4>
@@ -1745,7 +1821,7 @@ function SourcePanel({
                         ((query &&
                           line.toLowerCase().includes(query.toLowerCase())) ||
                         (text.focus?.page === (page.page || i + 1) &&
-                          text.focus?.line === j + 1)
+                          (j + 1 >= text.focus.line && j + 1 <= (text.focus.endLine || text.focus.line))) || (text.focus?.row && !/"/.test((text.pages[0]?.lines || []).join("")) && j === text.focus.row)
                           ? " match"
                           : "")
                       }

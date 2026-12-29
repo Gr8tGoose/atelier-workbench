@@ -313,7 +313,8 @@ test("AI values need a real quote; forged, reformatted and injected ones are rej
     assert.equal(v.due.origin, "missing");
     assert.equal(v.amount.origin, "missing");
     assert.deepEqual(b.rejected.map((r) => r.reason.split(" ").slice(0, 3).join(" ")), ["The quote is", "The quote does", "The quote does"]);
-    assert.equal(fake.seen[0].format, "json");
+    assert.equal(fake.seen[0].format.type, "object");
+    assert.deepEqual(fake.seen[0].format.properties.fields.properties.client.required, ["value", "quote"]);
     assert.equal(fake.seen[0].truncate, false);
     b = await s.ok(`/intake/batches/${b.id}/records/${b.records[0].id}`, { version: b.version, values: { amount: "1,250.00" } }, "PUT");
     assert.equal(b.records[0].values.amount.origin, "manual");
@@ -336,6 +337,30 @@ test("AI values need a real quote; forged, reformatted and injected ones are rej
     await s.stop();
     await fake.close();
   }
+});
+
+test("flattened model replies retry and never silently look like a successful extraction", async () => {
+  const fake = await fakeOllama(4748);
+  const s = await start(4648);
+  try {
+    const p = await s.ok("/intake/projects", { name: "Shape regression" });
+    const source = (await s.upload(p.id, "brief.txt", "Client: Beacon Co")).data;
+    let calls = 0;
+    fake.answer = () => ++calls === 1 ? { fields: { client: "Beacon Co" } } : found({client: ["Beacon Co", "Client: Beacon Co"]});
+    let b = await s.ok(`/intake/projects/${p.id}/batches`, {name: "Retry", sourceIds: [source.id], fields});
+    await s.ok(`/intake/batches/${b.id}/run`, {});
+    b = await s.settled(b.id);
+    assert.equal(calls, 2);
+    assert.equal(b.records[0].values.client.value, "Beacon Co");
+    assert.equal(b.records[0].values.client.origin, "ai");
+    fake.answer = () => ({ fields: { client: "Beacon Co" } });
+    b = await s.ok(`/intake/projects/${p.id}/batches`, {name: "Bad shape", sourceIds: [source.id], fields});
+    await s.ok(`/intake/batches/${b.id}/run`, {});
+    b = await s.settled(b.id);
+    assert.equal(b.records[0].values.client.origin, "missing");
+    assert.ok(b.warnings.some(w => /could not read/.test(w)));
+    assert.ok(b.warnings.some(w => /no source-backed values/.test(w)));
+  } finally { await s.stop(); await fake.close(); }
 });
 
 test("long files are read in full, conflicts and unreadable sections are shown", async () => {

@@ -277,7 +277,7 @@ export default function Product() {
 function Studio({ session }) {
   const role = session.shared ? session.user.role : "admin",
     admin = role === "admin";
-  const [page, setPage] = useState(() =>
+  const [page, rawSetPage] = useState(() =>
       location.hash.startsWith("#app/")
         ? "apps"
         : sections.some((s) => "#" + s[0] === location.hash)
@@ -297,13 +297,22 @@ function Studio({ session }) {
     [restore, setRestore] = useState(false);
   const [seed, setSeed] = useState(null),
     [importSeed, setImportSeed] = useState(null);
+  const [intakeDirty, setIntakeDirty] = useState(false);
+  const setPage = (next) => {
+    if (intakeDirty && next !== page) {
+      setError("Save or discard your intake review changes before leaving this workspace.");
+      return;
+    }
+    rawSetPage(next);
+  };
   const navigate = (next) => {
+    if (intakeDirty && next !== page) { setError("Save or discard your intake review changes before leaving this workspace."); return; }
     setPage(next);
     setApp(null);
     setError("");
     if (next === "apps") refresh();
   };
-  const importOutput = (content, format) => {
+  const importOutput = (content, format, internal = false) => {
     if (content.length > 200000)
       throw Error("Use an output below 200,000 characters.");
     let next = format;
@@ -320,7 +329,7 @@ function Studio({ session }) {
     }
     if (next === "json" && !Array.isArray(JSON.parse(content)))
       throw Error("Data apps need a JSON array of flat records.");
-    setImportSeed({ input: content, format: next });
+    setImportSeed({ input: content, format: next, internal });
     setPreset(null);
     setCreate(true);
   };
@@ -418,6 +427,7 @@ function Studio({ session }) {
           {admin && (
             <button
               onClick={() => {
+                if (intakeDirty) { setError("Save or discard your intake review changes first."); return; }
                 setPreset(null);
                 setCreate(true);
               }}
@@ -484,6 +494,7 @@ function Studio({ session }) {
           {admin && page !== "apps" && page !== "help" ? (
             <Workbench
               page={page}
+              onIntakeDirty={setIntakeDirty}
               navigate={navigate}
               apps={apps}
               onImport={importOutput}
@@ -884,7 +895,7 @@ function CreateApp({ preset, sourceSeed, onClose, onDone }) {
       sheet,
     });
     setAnalyzed(a);
-    setFields(a.fields);
+    setFields(a.fields.map(f => sourceSeed?.internal ? {...f, private: true} : f));
     setSkipped([]);
     setStage(2);
   };
@@ -1036,6 +1047,7 @@ function CreateApp({ preset, sourceSeed, onClose, onDone }) {
             {source && <span>{source}</span>}
           </div>
           <p>
+            {sourceSeed?.internal && <strong>Internal source: all fields start private. </strong>}
             Check inferred types before creating. Number fields reject text;
             dates use YYYY-MM-DD or M/D/YYYY. Choose fields for a status board
             or use text for unrestricted values.
@@ -1331,6 +1343,7 @@ function Delivery({ app, matching, onClose }) {
             <ShieldCheck size={20} />
             <span>
               Included data will be readable by anyone receiving the app files.
+              {app.fields.every(f => f.private) && <strong>All fields are private, so none are selected initially. Choose explicitly what this export may contain. </strong>}
               Exclude private fields before publishing. Exported apps save edits
               in each browser; they are not shared databases.
             </span>
