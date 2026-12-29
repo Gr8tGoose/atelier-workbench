@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { blank, icsText, localToday, upcoming } from "../shared/records.js";
+import { blank, calendarEvents, icsText, localToday, upcoming } from "../shared/records.js";
 
 export const toBase64 = (file) =>
   new Promise((resolve, reject) => {
@@ -26,6 +26,9 @@ export function Calendar({ app, rows, field, titleOf, onOpen }) {
         </h3>
         <button className="r-btn" onClick={() => shift(1)}>Next</button>
       </header>
+      {!rows.some((r) => String(r.values[field.id] ?? "").startsWith(month)) && (
+        <p className="r-cal-none">Nothing dated this month.</p>
+      )}
       <div className="r-cal-grid">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
           <b key={d}>{d}</b>
@@ -36,8 +39,19 @@ export function Calendar({ app, rows, field, titleOf, onOpen }) {
         {Array.from({ length: days }, (_, i) => {
           const date = `${month}-${String(i + 1).padStart(2, "0")}`;
           return (
-            <div key={date} className={date === localToday() ? "today" : ""}>
-              <small>{i + 1}</small>
+            <div
+              key={date}
+              className={[
+                date === localToday() && "today",
+                !rows.some((r) => r.values[field.id] === date) && "empty",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <small>
+                <i>{new Date(y, m - 1, i + 1).toLocaleDateString(undefined, { weekday: "short" })} </i>
+                {i + 1}
+              </small>
               {rows
                 .filter((r) => r.values[field.id] === date)
                 .map((r) => (
@@ -53,10 +67,11 @@ export function Calendar({ app, rows, field, titleOf, onOpen }) {
   );
 }
 
-export function Reminders({ app, titleOf, onOpen, onDownload }) {
+export function Reminders({ app, titleOf, exportTitleOf, onOpen, onDownload }) {
   const [days, setDays] = useState(14);
   if (!app.fields.some((f) => f.type === "date")) return null;
   const due = upcoming(app, days);
+  const shareable = calendarEvents(app, days);
   return (
     <details className="r-reminders">
       <summary>{due.length} coming up</summary>
@@ -68,12 +83,15 @@ export function Reminders({ app, titleOf, onOpen, onDownload }) {
         </select>
         <button
           className="r-btn"
-          disabled={!due.length}
-          onClick={() => onDownload(icsText(app, due, titleOf))}
+          disabled={!shareable.length}
+          onClick={() => onDownload(icsText(app, shareable, exportTitleOf))}
         >
           Add to my calendar (.ics)
         </button>
       </div>
+      {app.fields.some((f) => f.type === "date" && f.private) && (
+        <small>Private dates are left out of the calendar file.</small>
+      )}
       <ul>
         {due.slice(0, 50).map(({ row, field, date }) => (
           <li key={row.id + field.id}>

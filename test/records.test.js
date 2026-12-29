@@ -138,8 +138,8 @@ test("snapshot excludes private fields, filters and rule references; CSV neutral
   assert.equal(p.views[0].filters.length, 0);
   assert.equal(p.attention, null);
   assert.equal(p.history, undefined);
-  assert.match(csvText(a), /"'=HYPERLINK/);
-  assert.match(csvText(a), /"'-1\+1"/);
+  assert.match(csvText(a), /"'\u200B=HYPERLINK/);
+  assert.match(csvText(a), /"'\u200B-1\+1"/);
 });
 test("space-padded headers keep their data and whitespace does not bypass required validation", () => {
   const d = parseRecords('[{" SKU ":"001"," Name ":"Paper"}]', "json");

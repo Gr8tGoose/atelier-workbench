@@ -26,12 +26,16 @@ export function saveUser(store, name, password, role) {
 export function visibleApp(app, role) {
   if (role === "admin") return app;
   const ids = app.fields.filter((f) => !f.private).map((f) => f.id);
+  // Nothing this role may see: the app is left out, not reported as broken.
+  if (!ids.length) return null;
   const shown = publicSnapshot(app, ids);
   return {
     ...shown,
     // publicSnapshot turns links into text; keep them as links on screen.
     fields: app.fields.filter((f) => !f.private).map(({ source, ...f }) => f),
     history: [],
+    canAddRecords:
+      role === "editor" && !app.fields.some((f) => f.private && f.required),
     updatedAt: app.updatedAt,
   };
 }

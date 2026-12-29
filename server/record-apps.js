@@ -13,9 +13,11 @@ import {
   csvText,
   coerce,
   isoDate,
+  CSV_GUARD,
 } from "../shared/records.js";
 import { safeFiles } from "./github.js";
 import { visibleApp } from "./auth.js";
+import { guardPrivacy, ownPrivacy } from "./privacy.js";
 
 const pack = (state) =>
   gzipSync(JSON.stringify(state), { level: 1 }).toString("base64");
@@ -34,20 +36,36 @@ function fromMatrix(matrix) {
     Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])),
   );
 }
-// Reads an .xlsx sheet (sent as base64) or passes CSV/JSON to parseRecords.
-export async function parseImport(input, format, options = {}) {
-  if (format !== "xlsx") return parseRecords(input, format, options);
+async function openWorkbook(input) {
   if (typeof input !== "string" || input.length > 7_000_000)
     throw new Error("Import an Excel file below 5 MB.");
-  let sheets;
   try {
-    sheets = await readWorkbook(Buffer.from(input, "base64"));
+    return await readWorkbook(Buffer.from(input, "base64"));
   } catch {
     throw new Error("That file could not be read as an .xlsx workbook.");
   }
+}
+// The first sheet with a header and at least one more row; covers are skipped.
+const defaultSheet = (sheets) =>
+  sheets.find(
+    (s) =>
+      s.data.filter((row) => row.some((v) => String(v ?? "").trim())).length > 1,
+  ) || sheets[0];
+// Sheet names, offered before any sheet's contents are validated.
+export async function listSheets(input) {
+  const sheets = await openWorkbook(input);
+  return {
+    sheets: sheets.map((s) => s.sheet),
+    sheet: defaultSheet(sheets)?.sheet,
+  };
+}
+// Reads an .xlsx sheet (sent as base64) or passes CSV/JSON to parseRecords.
+export async function parseImport(input, format, options = {}) {
+  if (format !== "xlsx") return parseRecords(input, format, options);
+  const sheets = await openWorkbook(input);
   const chosen = options.sheet
     ? sheets.find((s) => s.sheet === options.sheet)
-    : sheets[0];
+    : defaultSheet(sheets);
   if (!chosen) throw new Error("Sheet not found.");
   const cell = (v) => {
     if (v instanceof Date) return v.toISOString().slice(0, 10);
@@ -70,6 +88,7 @@ export async function parseImport(input, format, options = {}) {
       { ...options, limit: 20_000_000 },
     ),
     sheets: sheets.map((s) => s.sheet),
+    sheet: chosen.sheet,
   };
 }
 export function parseRecords(input, format = "csv", options = {}) {
@@ -79,12 +98,11 @@ export function parseRecords(input, format = "csv", options = {}) {
   if (format === "json") records = JSON.parse(input);
   else
     records = fromMatrix(
-      parse(input, { bom: true, skip_empty_lines: true, trim: true }).map(
-        (row, i) =>
-          i
-            ? // Undo the formula guard that csvText adds, so exports round-trip.
-              row.map((v) => v.replace(/^'(?='*[=+@\-])/, ""))
-            : row,
+      // Undo only the guard that csvText adds, in headers and values.
+      parse(input, { bom: true, skip_empty_lines: true, trim: true }).map((row) =>
+        row.map((v) =>
+          v.startsWith(CSV_GUARD) ? v.slice(CSV_GUARD.length) : v,
+        ),
       ),
     );
   if (
@@ -362,8 +380,9 @@ export function registerRecordApps(
     if (!a) throw new Error("App not found.");
     return a;
   };
+  const guard = (a) => guardPrivacy(a, store);
   const exposed = (a) => ({
-    ...a,
+    ...guard(a),
     history: (a.history || []).map(({ state, packed, ...h }) => h),
   });
   const roleOf = (req) => req.user?.role || "admin";
@@ -379,7 +398,10 @@ export function registerRecordApps(
         had?.type === "link" &&
         had.link.app === f.link.app &&
         had.link.field === f.link.field;
-      if (!unchanged && (!key || key.private || key.type === "link"))
+      if (
+        !unchanged &&
+        (!key || key.type === "link" || guard(target).fields.find((x) => x.id === key.id).private)
+      )
         throw new Error(`${f.label}: link to an existing, non-private field.`);
       const known = new Set(target?.rows.map((r) => keyText(r.values[f.link.field])));
       if (!unchanged) {
@@ -402,13 +424,15 @@ export function registerRecordApps(
     const at = new Date().toISOString(),
       old = new Map(before.rows.map((r) => [r.id, r])),
       entries = [];
-    const fields = [...next.fields, ...before.fields.filter((f) => !next.fields.some((x) => x.id === f.id))];
+    const was_ = guard(before).fields, now_ = guard(next).fields;
+    const fields = [...now_, ...was_.filter((f) => !now_.some((x) => x.id === f.id))];
+    const secret = new Set([...was_, ...now_].filter((f) => f.private).map((f) => f.id));
     for (const r of next.rows) {
       const was = old.get(r.id);
       old.delete(r.id);
       const changes = fields
         .filter((f) => String(was?.values[f.id] ?? "") !== String(r.values[f.id] ?? ""))
-        .map((f) => ({ field: f.id, label: f.label, private: !!f.private, before: was?.values[f.id] ?? "", after: r.values[f.id] ?? "" }));
+        .map((f) => ({ field: f.id, label: f.label, private: secret.has(f.id), before: was?.values[f.id] ?? "", after: r.values[f.id] ?? "" }));
       if (!was) entries.push({ record: r.id, at, by, action: "added", changes });
       else if (changes.length) entries.push({ record: r.id, at, by, action: "updated", changes });
     }
@@ -418,28 +442,141 @@ export function registerRecordApps(
     log.entries = [...entries, ...log.entries].slice(0, 5000);
     store.save("logs", log);
   };
+  // Every link field, in any table, that points at this one.
+  const linksTo = (next) =>
+    [...store.list("apps").filter((a) => a.id !== next.id), next].flatMap((other) =>
+      other.fields
+        .filter((f) => f.type === "link" && f.link.app === next.id)
+        .map((f) => ({ other, f })),
+    );
+  const keyValues = (app, field) => app.rows.map((r) => keyText(r.values[field]));
+  // A column that others link to must stay present, unambiguous and filled in,
+  // and each linked value must stay with the record it already points at.
+  // `next` must still hold this table's own links as the client sent them.
+  const checkReferenced = (before, next, restoring = false) => {
+    for (const { other, f } of linksTo(next)) {
+      // A restored self-link is checked against its own state by verifyRestore.
+      if (restoring && other.id === next.id) continue;
+      const key = next.fields.find((x) => x.id === f.link.field);
+      const from = `"${f.label}" in ${other.name}`;
+      if (!key || key.type === "link")
+        throw new Error(`${from} links to a field here, so it cannot be removed or turned into a link.`);
+      const filled = keyValues(next, key.id).filter(Boolean);
+      if (new Set(filled).size !== filled.length)
+        throw new Error(`${key.label} must stay unique because ${from} links to it.`);
+      const owners = new Map();
+      for (const r of before.rows) {
+        const value = keyText(r.values[key.id]);
+        if (value) owners.set(value, [...(owners.get(value) || []), r.id]);
+      }
+      const byId = new Map(next.rows.map((r) => [r.id, keyText(r.values[key.id])]));
+      for (const value of new Set(keyValues(other, f.id).filter(Boolean))) {
+        const ids = owners.get(value);
+        if (!ids) continue;
+        // Older data may hold duplicates; then one of them has to keep the value.
+        if (ids.length > 1 ? ids.some((id) => byId.get(id) === value) : byId.get(ids[0]))
+          continue;
+        throw new Error(
+          ids.length === 1 && byId.has(ids[0])
+            ? `${key.label} cannot be cleared while ${from} is linked to it.`
+            : `${from} is still linked to a record you are removing. Reassign or clear those links first.`,
+        );
+      }
+    }
+  };
+  // Which record each linked value points at, saved with a checkpoint.
+  const linkRefs = (app, targets) =>
+    Object.fromEntries(
+      app.fields
+        .filter((f) => f.type === "link")
+        .map((f) => {
+          const target =
+            targets[f.link.app] ||
+            (f.link.app === app.id ? app : store.get("apps", f.link.app));
+          const ids = new Map(
+            (target?.rows || []).map((r) => [keyText(r.values[f.link.field]), r.id]),
+          );
+          return [
+            f.id,
+            Object.fromEntries(
+              app.rows
+                .map((r) => keyText(r.values[f.id]))
+                .filter((v) => v && ids.has(v))
+                .map((v) => [v, ids.get(v)]),
+            ),
+          ];
+        }),
+    );
+  // A restored link must resolve, and to the same record when that was recorded.
+  const verifyRestore = (next, refs) => {
+    for (const f of next.fields.filter((f) => f.type === "link")) {
+      const target = f.link.app === next.id ? next : store.get("apps", f.link.app);
+      const key = target?.fields.find((x) => x.id === f.link.field);
+      if (!key || key.type === "link")
+        throw new Error(`Cannot restore: the link "${f.label}" has no table or field to point at.`);
+      for (const r of next.rows) {
+        const value = keyText(r.values[f.id]);
+        if (!value) continue;
+        const found = target.rows.filter((x) => keyText(x.values[key.id]) === value);
+        if (found.length !== 1)
+          throw new Error(
+            `Cannot restore: link "${f.label}" value "${value}" does not match one record in ${target.name}.`,
+          );
+        if (refs && refs[f.id]?.[value] !== found[0].id)
+          throw new Error(
+            `Cannot restore: link "${f.label}" value "${value}" now belongs to a different record in ${target.name}.`,
+          );
+      }
+    }
+  };
+  // Old key value -> new key value, matched by record so swaps stay correct.
+  const renames = (before, next, field) => {
+    const olds = keyValues(before, field);
+    const byId = new Map(next.rows.map((r) => [r.id, keyText(r.values[field])]));
+    return new Map(
+      before.rows
+        .map((r) => [keyText(r.values[field]), byId.get(r.id)])
+        .filter(
+          ([was, now]) =>
+            was && now && was !== now && olds.indexOf(was) === olds.lastIndexOf(was),
+        ),
+    );
+  };
+  const rewrite = (app, rows, before, next) => {
+    for (const f of app.fields.filter((f) => f.type === "link" && f.link.app === next.id)) {
+      const map = renames(before, next, f.link.field);
+      // Leave untouched tables alone: no new version or checkpoint.
+      if (rows.some((r) => map.has(keyText(r.values[f.id]))))
+        rows = rows.map((r) =>
+          map.has(keyText(r.values[f.id]))
+            ? { ...r, values: { ...r.values, [f.id]: map.get(keyText(r.values[f.id])) } }
+            : r,
+        );
+    }
+    return rows;
+  };
   // Renaming a key value carries through to the tables that link to it.
   const carryRenames = (before, next, by) => {
     for (const other of store.list("apps")) {
       if (other.id === next.id) continue;
-      const links = other.fields.filter((f) => f.type === "link" && f.link.app === next.id);
-      let rows = other.rows;
-      for (const f of links) {
-        const current = new Map(next.rows.map((r) => [r.id, keyText(r.values[f.link.field])]));
-        const remaining = new Set(current.values());
-        const renamed = new Map();
-        for (const r of before.rows) {
-          const was = keyText(r.values[f.link.field]), now = current.get(r.id);
-          if (was && now && was !== now && !remaining.has(was)) renamed.set(was, now);
-        }
-        if (renamed.size)
-          rows = rows.map((r) =>
-            renamed.has(keyText(r.values[f.id]))
-              ? { ...r, values: { ...r.values, [f.id]: renamed.get(keyText(r.values[f.id])) } }
-              : r,
-          );
-      }
-      if (rows !== other.rows) save(other, { ...other, rows }, "Linked record renamed", by);
+      const rows = rewrite(other, other.rows, before, next);
+      // The checkpoint records links as they were before this table changed.
+      if (rows !== other.rows)
+        save(other, { ...other, rows }, "Linked record renamed", by, false, {
+          [next.id]: before,
+        });
+    }
+  };
+  // All writes in one save, cascades included, succeed or fail together.
+  const atomically = (fn) => {
+    store.db.exec("SAVEPOINT app_save");
+    try {
+      const result = fn();
+      store.db.exec("RELEASE app_save");
+      return result;
+    } catch (e) {
+      store.db.exec("ROLLBACK TO app_save; RELEASE app_save");
+      throw e;
     }
   };
   const version = (a, expected) => {
@@ -451,9 +588,15 @@ export function registerRecordApps(
       throw e;
     }
   };
-  const save = (before, next, label, by = "local", restoring = false) => {
+  const save = (...args) => atomically(() => write(...args));
+  const write = (before, next, label, by = "local", restoring = false, targets = {}) => {
     configCheck(next);
-    if (!restoring) checkLinks(before, next);
+    checkReferenced(before, next, restoring);
+    // A table that links to itself is renamed along with its own keys.
+    if (!restoring) {
+      next.rows = rewrite(next, next.rows, before, next);
+      checkLinks(before, next);
+    }
     next.history = [
       {
         id: randomUUID(),
@@ -467,6 +610,7 @@ export function registerRecordApps(
           rows: before.rows,
           views: before.views,
           attention: before.attention,
+          refs: linkRefs(before, targets),
         }),
       },
       ...(before.history || []).map(({ state, ...h }) =>
@@ -484,7 +628,7 @@ export function registerRecordApps(
     "/api/apps",
     route(async (req, res) =>
       res.json(
-        store.list("apps").map((a) => visibleApp(a, roleOf(req))).map((a) => ({
+        store.list("apps").map((a) => visibleApp(guard(a), roleOf(req))).filter(Boolean).map((a) => ({
           id: a.id,
           name: a.name,
           description: a.description,
@@ -506,6 +650,10 @@ export function registerRecordApps(
         }),
       ),
     ),
+  );
+  server.post(
+    "/api/apps/sheets",
+    route(async (req, res) => res.json(await listSheets(req.body.input))),
   );
   server.post(
     "/api/apps",
@@ -534,9 +682,12 @@ export function registerRecordApps(
   );
   server.get(
     "/api/apps/:id",
-    route(async (req, res) =>
-      res.json(visibleApp(exposed(read(req.params.id)), roleOf(req))),
-    ),
+    route(async (req, res) => {
+      const shown = visibleApp(exposed(read(req.params.id)), roleOf(req));
+      if (!shown)
+        return res.status(403).json({ error: "Your role cannot see any field in this app." });
+      res.json(shown);
+    }),
   );
   server.get(
     "/api/apps/:id/log",
@@ -544,7 +695,7 @@ export function registerRecordApps(
       read(req.params.id);
       const admin = roleOf(req) === "admin";
       const hidden = new Set(
-        read(req.params.id).fields.filter((f) => f.private).map((f) => f.id),
+        guard(read(req.params.id)).fields.filter((f) => f.private).map((f) => f.id),
       );
       res.json(
         (store.get("logs", req.params.id)?.entries || [])
@@ -561,12 +712,12 @@ export function registerRecordApps(
   server.get(
     "/api/apps/:id/options",
     route(async (req, res) => {
-      const f = read(req.params.id).fields.find(
+      const f = guard(read(req.params.id)).fields.find(
         (f) => f.id === req.query.field && f.type === "link",
       );
       if (!f) throw new Error("Not a link field.");
       if (f.private && roleOf(req) !== "admin") return res.json([]);
-      const target = read(f.link.app);
+      const target = guard(read(f.link.app));
       const key = target.fields.find((x) => x.id === f.link.field);
       if (!key || (key.private && roleOf(req) !== "admin")) return res.json([]);
       res.json(
@@ -578,12 +729,12 @@ export function registerRecordApps(
   server.get(
     "/api/apps/:id/links",
     route(async (req, res) => {
-      const a = read(req.params.id);
+      const a = guard(read(req.params.id));
       const record = a.rows.find((r) => r.id === req.query.record);
       if (!record) return res.json([]);
       const admin = roleOf(req) === "admin";
       const found = [];
-      for (const other of store.list("apps"))
+      for (const other of store.list("apps").map(guard))
         for (const f of other.fields) {
           if (f.type !== "link" || f.link.app !== a.id || (f.private && !admin)) continue;
           const key = a.fields.find((x) => x.id === f.link.field);
@@ -609,6 +760,9 @@ export function registerRecordApps(
       const allowed = editor
         ? ["rows"]
         : ["name", "description", "fields", "rows", "views", "attention"];
+      const shown = guard(a).fields;
+      if (editor && shown.every((f) => f.private))
+        return res.status(403).json({ error: "Your role cannot see any field in this app." });
       const next = {
         ...a,
         ...Object.fromEntries(
@@ -617,10 +771,19 @@ export function registerRecordApps(
             .map((k) => [k, req.body[k]]),
         ),
       };
+      if (Array.isArray(req.body.fields) && !editor)
+        next.fields = req.body.fields.map(ownPrivacy);
       if (editor && Array.isArray(next.rows)) {
         // Editors never receive private values, so put the stored ones back.
         const stored = new Map(a.rows.map((r) => [r.id, r.values]));
-        const hidden = a.fields.filter((f) => f.private);
+        const hidden = shown.filter((f) => f.private);
+        if (
+          hidden.some((f) => f.required) &&
+          next.rows.some((r) => !stored.has(r?.id))
+        )
+          return res.status(403).json({
+            error: "Only an admin can add records here, because a required field is private.",
+          });
         next.rows = next.rows.map((r) => ({
           ...r,
           values: {
@@ -647,7 +810,10 @@ export function registerRecordApps(
       version(a, req.body.version);
       const h = a.history.find((h) => h.id === req.body.checkpoint);
       if (!h) throw new Error("Checkpoint unavailable.");
-      res.json(save(a, { ...a, ...unpack(h) }, `Restored ${h.label}`, who(req), true));
+      const { refs, ...state } = unpack(h);
+      const next = configCheck({ ...a, ...state });
+      verifyRestore(next, refs);
+      res.json(save(a, next, `Restored ${h.label}`, who(req), true));
     }),
   );
   server.post(
@@ -659,9 +825,11 @@ export function registerRecordApps(
         a,
         await parseImport(req.body.input, req.body.format, {
           dateOrder: req.body.dateOrder,
+          sheet: req.body.sheet,
         }),
         req.body.keyField,
       );
+      checkReferenced(a, { ...a, rows: plan.rows });
       const id = randomUUID();
       store.save("mergePlans", {
         id,
@@ -729,11 +897,18 @@ export function registerRecordApps(
         createdAt: new Date().toISOString(),
       });
       // Links may point at tables that do not exist in this workspace.
-      a.fields = a.fields.map((f) =>
-        f.type === "link" && !store.get("apps", f.link.app)
-          ? { id: f.id, label: f.label, type: "text", required: f.required, options: [], ...(f.private ? { private: true } : {}) }
-          : f,
-      );
+      // The raw fields still say which "private" flags were only inherited.
+      a.fields = a.fields.map((f, i) => {
+        // The restored copy links to itself, not to the app it was copied from.
+        if (f.type === "link" && f.link.app === b.app.id)
+          f = { ...f, link: { ...f.link, app: a.id } };
+        if (f.type === "link" && f.link.app !== a.id && !store.get("apps", f.link.app))
+          // Its source is unknown, so the copied values stay private.
+          return { id: f.id, label: f.label, type: "text", required: f.required, options: [], private: true };
+        const own = validateFields([ownPrivacy(b.app.fields[i])])[0];
+        return f.type === "link" ? { ...own, link: f.link } : own;
+      });
+      verifyRestore(a);
       store.save("apps", a);
       audit("app", `Restored backup · ${a.name}`);
       res.json(exposed(a));
@@ -742,7 +917,7 @@ export function registerRecordApps(
   server.post(
     "/api/apps/:id/deliver",
     route(async (req, res) => {
-      const a = read(req.params.id);
+      const a = guard(read(req.params.id));
       version(a, req.body.version);
       if (!Array.isArray(req.body.fields))
         throw new Error("Choose export fields.");
@@ -754,6 +929,10 @@ export function registerRecordApps(
         a.fields.some((f) => f.private && req.body.fields.includes(f.id))
       )
         throw new Error("Confirm that you want private fields in this export.");
+      // Keep the mark, so the exported app's own CSV leaves these out by default.
+      snapshot.fields = snapshot.fields.map((f) =>
+        a.fields.find((x) => x.id === f.id).private ? { ...f, private: true } : f,
+      );
       if (req.body.rowIds !== undefined) {
         if (
           !Array.isArray(req.body.rowIds) ||
@@ -792,7 +971,7 @@ export function registerRecordApps(
           `window.__atelierRows=(window.__atelierRows||[]).concat(${JSON.stringify(rows).replaceAll("<", "\\u003c")});`,
         ]),
       );
-      const csv = csvText(snapshot);
+      const csv = "\ufeff" + csvText(snapshot);
       const files = safeFiles({
         "index.html": `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="style.css"></head><body><div id="root"></div><script id="atelier-seed" type="application/json">${JSON.stringify({ ...snapshot, rows: [] }).replaceAll("<", "\\u003c")}</script>${Object.keys(
           dataFiles,
