@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { compareText } from "./tools.js";
+import { compareText } from "./diff.js";
 export function gh(args, input) {
   return new Promise((resolve, reject) => {
     const p = spawn("gh", args, {
@@ -75,6 +75,13 @@ export function safeFiles(files) {
     throw new Error("Export requires 1–100 files.");
   return result;
 }
+function safeDiff(left, right) {
+  try {
+    return compareText({ left, right }).text;
+  } catch {
+    return "Too large to show line by line. The whole file will be replaced.";
+  }
+}
 export async function githubStatus() {
   try {
     const user = await api("user");
@@ -86,6 +93,29 @@ export async function githubStatus() {
         "Install GitHub CLI, then run gh auth login on this host. Each installation uses its own account.",
     };
   }
+}
+// Data files from an earlier Atelier export that the new one no longer has.
+async function staleFiles(repository, sha, files) {
+  if (!files["index.html"]?.includes('id="atelier-seed"')) return [];
+  let listing;
+  try {
+    listing = await api(`repos/${repository}/contents?ref=${sha}`);
+  } catch (e) {
+    if (String(e.message).includes("404")) return [];
+    throw e;
+  }
+  const names = listing.filter((f) => f.type === "file").map((f) => f.name);
+  if (!names.includes("index.html")) return [];
+  const index = await api(`repos/${repository}/contents/index.html?ref=${sha}`);
+  if (
+    !Buffer.from(index.content || "", "base64")
+      .toString("utf8")
+      .includes('id="atelier-seed"')
+  )
+    return [];
+  return names.filter(
+    (n) => /^(data-\d+\.js|records\.csv)$/.test(n) && !Object.hasOwn(files, n),
+  );
 }
 export async function previewDelivery(files, repository) {
   files = safeFiles(files);
@@ -114,9 +144,15 @@ export async function previewDelivery(files, repository) {
     changes.push({
       name,
       status: !exists ? "added" : old === content ? "unchanged" : "modified",
-      diff: compareText({ left: old, right: content }).text,
+      diff: safeDiff(old, content),
     });
   }
+  for (const name of await staleFiles(repository, ref.object.sha, files))
+    changes.push({
+      name,
+      status: "removed",
+      diff: "Left over from an earlier export. It will be deleted.",
+    });
   return { baseSha: ref.object.sha, changes };
 }
 export async function publishProject({
@@ -165,6 +201,8 @@ export async function publishProject({
     });
     entries.push({ path, mode: "100644", type: "blob", sha: blob.sha });
   }
+  for (const path of await staleFiles(repository, ref.object.sha, files))
+    entries.push({ path, mode: "100644", type: "blob", sha: null });
   const tree = await api(`repos/${repository}/git/trees`, {
     base_tree: parent.tree.sha,
     tree: entries,

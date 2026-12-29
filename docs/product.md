@@ -28,7 +28,7 @@ All workspace saves carry an expected version. A stale edit or import preview re
 
 Each mutation validates the complete resulting dataset before writing and captures the previous state for recovery. Changing a field type can fail if existing records cannot convert. Required fields cannot silently become blank or whitespace-only values.
 
-The same pure record logic and UI are used in the workspace and exported apps. Exports project only the selected fields and rows, remove view/rule references to omitted fields, and receive a unique browser-storage namespace. Data is chunked into local scripts so static apps can open without fetching JSON from file URLs.
+The same pure record logic and UI are used in the workspace and exported apps. Exports project only the selected fields and rows, remove view/rule references to omitted fields, and keep a stable browser-storage key per source app and hosted path. Data is chunked into local scripts so static apps can open without fetching JSON from file URLs.
 
 ## Validation
 

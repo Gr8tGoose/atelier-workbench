@@ -5,27 +5,45 @@ import { validateFields, validateRows } from "../shared/records.js";
 const seed = JSON.parse(document.getElementById("atelier-seed").textContent);
 seed.rows = window.__atelierRows || seed.rows;
 delete window.__atelierRows;
-const key = "atelier-app-" + seed.id + "-" + seed.version;
-let initial = seed;
+// One key per source app and hosted location, so a republished app finds the
+// visitor's earlier edits and two sites on one origin stay separate.
+const place = location.protocol.startsWith("http")
+  ? "-" + location.pathname.replace(/index\.html$/, "")
+  : "";
+const key = "atelier-app-" + seed.id + place;
+const published = seed.publishedAt;
+let initial = seed,
+  outdated = false;
 try {
   const saved = JSON.parse(localStorage.getItem(key));
   if (saved) {
     validateFields(saved.fields);
     validateRows(saved.rows, saved.fields);
-    if (saved.id === seed.id) initial = saved;
+    if (saved.id === seed.id) {
+      initial = saved;
+      outdated = saved.publishedAt !== published;
+    }
   }
 } catch {}
 function ExportedApp() {
   const [app, setApp] = useState(initial),
     [restoreCount, setRestoreCount] = useState(0),
     [help, setHelp] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [update, setUpdate] = useState(outdated);
   const save = async (next) => {
     const fields = validateFields(next.fields),
       rows = validateRows(next.rows, fields);
     if (!Array.isArray(next.views) || next.views.length > 20)
       throw new Error("Use up to 20 saved views.");
-    const normalized = { ...next, fields, rows, version: app.version + 1 };
+    const normalized = {
+      ...next,
+      fields,
+      rows,
+      version: app.version + 1,
+      // Unchanged until the visitor chooses, so the update notice persists.
+      publishedAt: app.publishedAt,
+    };
     try {
       localStorage.setItem(key, JSON.stringify(normalized));
     } catch {
@@ -61,7 +79,7 @@ function ExportedApp() {
                     b.app.views.some(
                       (v) =>
                         !v.id ||
-                        !["table", "board", "dashboard"].includes(v.layout) ||
+                        !["table", "board", "dashboard", "calendar"].includes(v.layout) ||
                         !Array.isArray(v.filters),
                     )
                   )
@@ -83,6 +101,37 @@ function ExportedApp() {
         <p className="r-error-text" role="alert">
           {error}
         </p>
+      )}
+      {update && (
+        <div className="r-notice" role="status">
+          <span>
+            A newer copy of this app was published. You are still seeing your
+            saved changes. Loading the new copy replaces them, so use Backup
+            first.
+          </span>
+          <Btn
+            onClick={() => {
+              localStorage.removeItem(key);
+              location.reload();
+            }}
+          >
+            Load new copy
+          </Btn>
+          <Btn
+            onClick={async () => {
+              const next = { ...app, publishedAt: published };
+              try {
+                localStorage.setItem(key, JSON.stringify(next));
+                setApp(next);
+                setUpdate(false);
+              } catch (err) {
+                setError(err.message);
+              }
+            }}
+          >
+            Keep mine
+          </Btn>
+        </div>
       )}
       <Workspace
         key={app.id + restoreCount + app.fields.map((f) => f.id).join(",")}

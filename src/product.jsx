@@ -23,7 +23,13 @@ import {
   Settings2,
 } from "lucide-react";
 import { Workspace, Btn, Modal, Field, request } from "./records-ui.jsx";
-import { FIELD_TYPES, validateRows, blank } from "../shared/records.js";
+import {
+  FIELD_TYPES,
+  validateRows,
+  validateFields,
+  blank,
+} from "../shared/records.js";
+import { Login, toBase64 } from "./extras.jsx";
 
 const templates = [
   {
@@ -69,9 +75,53 @@ const templates = [
     ],
     rule: "overdue",
   },
+  {
+    name: "Applicant tracker",
+    description: "Follow candidates from application to offer.",
+    icon: Columns3,
+    fields: [
+      ["Name", "text"],
+      ["Role", "text"],
+      ["Stage", "select", ["Applied", "Phone screen", "Interview", "Offer", "Hired", "Declined"]],
+      ["Email", "email"],
+      ["Phone", "text", null, true],
+      ["Desired pay", "number", null, true],
+      ["Interview notes", "text", null, true],
+      ["Next step date", "date"],
+    ],
+    rule: "overdue",
+  },
+  {
+    name: "Onboarding checklist",
+    description: "Every new-hire task, its owner and its due date.",
+    icon: CheckCircle2,
+    fields: [
+      ["Task", "text"],
+      ["New hire", "text"],
+      ["Owner", "text"],
+      ["Status", "select", ["Not started", "In progress", "Done"]],
+      ["Due date", "date"],
+      ["Notes", "text", null, true],
+    ],
+    rule: "overdue",
+  },
+  {
+    name: "Certification expirations",
+    description: "See which credentials expire and who needs to renew.",
+    icon: ShieldCheck,
+    fields: [
+      ["Name", "text"],
+      ["Certification", "text"],
+      ["Status", "select", ["Active", "Renewal in progress", "Not required"]],
+      ["Expires", "date"],
+      ["Credential number", "text", null, true],
+    ],
+    rule: "overdue",
+  },
 ];
 function initialTemplate(t) {
-  const fields = t.fields.map(([label, type, options], i) => ({
+  const fields = t.fields.map(([label, type, options, hidden], i) => ({
+    private: !!hidden,
     id: "f" + (i + 1),
     label,
     type,
@@ -102,7 +152,7 @@ function initialTemplate(t) {
             field: date.id,
             statusField: status.id,
             doneValues: status.options.filter((x) =>
-              ["Done", "Won", "Lost"].includes(x),
+              ["Done", "Won", "Lost", "Hired", "Declined", "Not required"].includes(x),
             ),
           },
     views: [
@@ -132,7 +182,7 @@ function initialTemplate(t) {
 const guides = [
   [
     "From spreadsheet to app",
-    "Import a CSV exported from Excel or Google Sheets, or a JSON array of records. Review the detected field types and sample rows. IDs with leading zeros stay text. Dates use YYYY-MM-DD. Resolve invalid values before creating the app. Exact duplicate removal is optional. Your file is processed on this computer.",
+    "Import a CSV exported from Excel or Google Sheets, or a JSON array of records. Review the detected field types and sample rows. IDs with leading zeros stay text. Dates use YYYY-MM-DD or US M/D/YYYY. Resolve invalid values before creating the app. Exact duplicate removal is optional. Your file is processed on this computer.",
   ],
   [
     "Run your daily work",
@@ -148,7 +198,7 @@ const guides = [
   ],
   [
     "Know what needs attention",
-    "In App settings, configure a number below a threshold (stock below 5, for example), or an overdue date. For dates, choose completion statuses to exclude. The counter and dashboard use the same rule. Dates are compared with today in UTC.",
+    "In App settings, configure a number below a threshold (stock below 5, for example), or an overdue date. For dates, choose completion statuses to exclude. The counter and dashboard use the same rule. Dates are compared with today on this computer.",
   ],
   [
     "Undo changes and keep backups",
@@ -164,6 +214,25 @@ const guides = [
   ],
 ];
 export default function Product() {
+  const [session, setSession] = useState(null);
+  useEffect(() => {
+    request("/session")
+      .then(setSession)
+      .catch(() => setSession({ shared: false }));
+  }, []);
+  if (!session) return <div className="r-shell">Loading…</div>;
+  if (session.shared && !session.user)
+    return (
+      <Login
+        request={request}
+        onDone={(user) => setSession({ shared: true, user })}
+      />
+    );
+  return <Studio session={session} />;
+}
+function Studio({ session }) {
+  const role = session.shared ? session.user.role : "admin",
+    admin = role === "admin";
   const [page, setPage] = useState("apps"),
     [apps, setApps] = useState([]),
     [app, setApp] = useState(null),
@@ -250,7 +319,7 @@ export default function Product() {
             <Layers3 size={18} />
             Your apps
           </button>
-          <button
+          {admin && <button
             onClick={() => {
               setPreset(null);
               setCreate(true);
@@ -258,7 +327,7 @@ export default function Product() {
           >
             <Plus size={18} />
             Create an app
-          </button>
+          </button>}
           <button
             className={page === "help" ? "active" : ""}
             onClick={() => setPage("help")}
@@ -269,10 +338,21 @@ export default function Product() {
         </nav>
         <div className="r-rail-bottom">
           <ShieldCheck size={20} />
+          {session.shared && (
+            <button
+              className="r-btn"
+              onClick={async () => {
+                await request("/logout", {});
+                location.reload();
+              }}
+            >
+              Sign out {session.user.name}
+            </button>
+          )}
           <strong>Your data. Your app.</strong>
           <p>Build and run on your computer. Choose what you share.</p>
           <span>
-            <i className="r-dot" /> LOCAL WORKSPACE · 0.2
+            <i className="r-dot" /> {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.4
           </span>
         </div>
       </aside>
@@ -345,7 +425,9 @@ export default function Product() {
             </>
           ) : app ? (
             <Workspace
+              key={app.id}
               app={app}
+              role={role}
               onSave={saved}
               onBack={() => {
                 setApp(null);
@@ -355,7 +437,7 @@ export default function Product() {
             />
           ) : (
             <>
-              <div className="r-home-intro">
+              {admin && <div className="r-home-intro">
                 <div>
                   <span className="r-kicker">
                     THE APP HIDING IN YOUR SPREADSHEET
@@ -433,7 +515,7 @@ export default function Product() {
                     </div>
                   </div>
                 </div>
-              </div>
+              </div>}
               <div className="r-section-heading">
                 <div>
                   <span className="r-kicker">YOUR DAILY WORK, ORGANIZED</span>
@@ -441,7 +523,7 @@ export default function Product() {
                     Your apps <small>{apps.length}</small>
                   </h2>
                 </div>
-                <div className="r-actions">
+                {admin && <div className="r-actions">
                   <Btn icon={Upload} onClick={() => setRestore(true)}>
                     Restore backup
                   </Btn>
@@ -454,7 +536,7 @@ export default function Product() {
                   >
                     New app
                   </Btn>
-                </div>
+                </div>}
               </div>
               {loading ? (
                 <div className="r-empty">Loading your workspace…</div>
@@ -514,6 +596,7 @@ export default function Product() {
                   </Btn>
                 </div>
               )}
+              {admin && (<>
               <div className="r-section-heading" id="templates">
                 <div>
                   <span className="r-kicker">
@@ -545,6 +628,7 @@ export default function Product() {
                   </button>
                 ))}
               </div>
+              </>)}
               <div className="r-process">
                 <span>
                   <b>01</b> Import & validate
@@ -630,6 +714,9 @@ function CreateApp({ preset, onClose, onDone }) {
     [analyzed, setAnalyzed] = useState(preset),
     [fields, setFields] = useState(preset?.fields || []),
     [dedupe, setDedupe] = useState(false),
+    [dateOrder, setDateOrder] = useState("mdy"),
+    [sheet, setSheet] = useState(""),
+    [skipped, setSkipped] = useState([]),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   let rows = analyzed?.rows || [],
@@ -637,6 +724,7 @@ function CreateApp({ preset, onClose, onDone }) {
     duplicates = 0;
   if (analyzed) {
     try {
+      validateFields(fields);
       rows = validateRows(rows, fields);
       const seen = new Set();
       rows = rows.filter((r) => {
@@ -660,6 +748,18 @@ function CreateApp({ preset, onClose, onDone }) {
     } finally {
       setBusy(false);
     }
+  };
+  const analyze = async (chosen = sheet) => {
+    const a = await request("/apps/analyze", {
+      input,
+      format,
+      dateOrder,
+      sheet: chosen,
+    });
+    setAnalyzed(a);
+    setFields(a.fields);
+    setSkipped([]);
+    setStage(2);
   };
   return (
     <Modal
@@ -691,19 +791,21 @@ function CreateApp({ preset, onClose, onDone }) {
           <div className="r-upload">
             <Upload size={26} />
             <strong>Choose your spreadsheet export</strong>
-            <span>CSV or JSON · up to 5 MB</span>
+            <span>Excel (.xlsx), CSV or JSON · up to 5 MB</span>
             <input
               aria-label="Choose CSV or JSON file"
               type="file"
-              accept=".csv,.json,text/csv,application/json"
+              accept=".csv,.json,.xlsx,text/csv,application/json"
               onChange={(e) =>
                 run(async () => {
                   const f = e.target.files[0];
                   if (!f) return;
                   if (f.size > 5_000_000)
                     throw new Error("File must be below 5 MB.");
-                  setInput(await f.text());
-                  setFormat(f.name.endsWith(".json") ? "json" : "csv");
+                  const excel = /\.xlsx$/i.test(f.name);
+                  setInput(excel ? await toBase64(f) : await f.text());
+                  setSheet("");
+                  setFormat(excel ? "xlsx" : /\.json$/i.test(f.name) ? "json" : "csv");
                   setSource(f.name);
                   if (!name) setName(f.name.replace(/\.[^.]+$/, ""));
                 })
@@ -713,8 +815,11 @@ function CreateApp({ preset, onClose, onDone }) {
           <Field label="Or paste your data">
             <textarea
               rows={7}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
+              value={format === "xlsx" ? "" : input}
+              onChange={(e) => {
+                setInput(e.target.value);
+                if (format === "xlsx") setFormat("csv");
+              }}
               placeholder={
                 "Task,Owner,Status,Due date\nPrepare release,Alex,In progress,2027-01-15"
               }
@@ -724,6 +829,13 @@ function CreateApp({ preset, onClose, onDone }) {
             <select value={format} onChange={(e) => setFormat(e.target.value)}>
               <option value="csv">CSV (first row contains field names)</option>
               <option value="json">JSON array of records</option>
+              {format === "xlsx" && <option value="xlsx">Excel workbook</option>}
+            </select>
+          </Field>
+          <Field label="Slash dates are">
+            <select value={dateOrder} onChange={(e) => setDateOrder(e.target.value)}>
+              <option value="mdy">Month/Day/Year (US)</option>
+              <option value="dmy">Day/Month/Year</option>
             </select>
           </Field>
           <div className="r-dialog-actions">
@@ -731,14 +843,7 @@ function CreateApp({ preset, onClose, onDone }) {
             <Btn
               primary
               disabled={busy || !input.trim()}
-              onClick={() =>
-                run(async () => {
-                  const a = await request("/apps/analyze", { input, format });
-                  setAnalyzed(a);
-                  setFields(a.fields);
-                  setStage(2);
-                })
-              }
+              onClick={() => run(() => analyze())}
             >
               {busy ? "Reading file…" : "Review structure"}
               <ArrowRight size={15} />
@@ -777,13 +882,67 @@ function CreateApp({ preset, onClose, onDone }) {
           </div>
           <p>
             Check inferred types before creating. Number fields reject text;
-            dates use YYYY-MM-DD. Choose fields for a status board or use text
+            dates use YYYY-MM-DD or M/D/YYYY. Choose fields for a status board or use text
             for unrestricted values.
           </p>
+          {analyzed.sheets?.length > 1 && (
+            <Field label="Sheet">
+              <select
+                value={sheet || analyzed.sheets[0]}
+                disabled={busy}
+                onChange={(e) => {
+                  setSheet(e.target.value);
+                  run(() => analyze(e.target.value));
+                }}
+              >
+                {analyzed.sheets.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </Field>
+          )}
           <div className="r-field-config">
             {fields.map((f, i) => (
               <div key={f.id}>
-                <span>{f.label}</span>
+                <span className="r-column">
+                  <input
+                    aria-label={`Column ${i + 1} name`}
+                    value={f.label}
+                    maxLength={80}
+                    onChange={(e) =>
+                      setFields(
+                        fields.map((x, j) =>
+                          i === j ? { ...x, label: e.target.value } : x,
+                        ),
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="r-btn"
+                    disabled={fields.length < 2}
+                    onClick={() => {
+                      setSkipped([...skipped, f.source || f.label]);
+                      setFields(fields.filter((_, j) => j !== i));
+                    }}
+                  >
+                    Skip column
+                  </button>
+                  <label className="r-check-label">
+                    <input
+                      type="checkbox"
+                      checked={!!f.private}
+                      onChange={(e) =>
+                        setFields(
+                          fields.map((x, j) =>
+                            i === j ? { ...x, private: e.target.checked } : x,
+                          ),
+                        )
+                      }
+                    />
+                    Private
+                  </label>
+                </span>
                 <select
                   aria-label={`${f.label} field type`}
                   value={f.type}
@@ -812,7 +971,7 @@ function CreateApp({ preset, onClose, onDone }) {
                     )
                   }
                 >
-                  {FIELD_TYPES.map((t) => (
+                  {FIELD_TYPES.filter((t) => t !== "link").map((t) => (
                     <option key={t}>{t}</option>
                   ))}
                 </select>
@@ -912,6 +1071,7 @@ function CreateApp({ preset, onClose, onDone }) {
                     ];
                   onDone(
                     await request("/apps", {
+                      skipped,
                       name,
                       description,
                       fields,
@@ -938,7 +1098,9 @@ function CreateApp({ preset, onClose, onDone }) {
   );
 }
 function Delivery({ app, matching, onClose }) {
-  const [fieldIds, setFieldIds] = useState(app.fields.map((f) => f.id)),
+  const [fieldIds, setFieldIds] = useState(
+      app.fields.filter((f) => !f.private).map((f) => f.id),
+    ),
     [scope, setScope] = useState("all"),
     [reviewed, setReviewed] = useState(false),
     [prepared, setPrepared] = useState(null),
@@ -1015,6 +1177,7 @@ function Delivery({ app, matching, onClose }) {
                   }}
                 />
                 {f.label}
+                {f.private && " (private)"}
               </label>
             ))}
           </fieldset>
@@ -1045,6 +1208,9 @@ function Delivery({ app, matching, onClose }) {
                     await request(`/apps/${app.id}/deliver`, {
                       version: app.version,
                       fields: fieldIds,
+                      includePrivate: app.fields.some(
+                        (f) => f.private && fieldIds.includes(f.id),
+                      ),
                       ...(scope === "matching"
                         ? { rowIds: matching.map((r) => r.id) }
                         : {}),

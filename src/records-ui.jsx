@@ -39,6 +39,7 @@ import {
   validateFields,
 } from "../shared/records.js";
 import "./records.css";
+import { Calendar, Reminders, RecordDetails, toBase64 } from "./extras.jsx";
 
 export async function request(route, body, method = "POST") {
   const r = await fetch(
@@ -144,13 +145,24 @@ export function Field({ label, children, hint }) {
     </label>
   );
 }
-function ValueInput({ field, value, onChange }) {
+function ValueInput({ field, value, onChange, choices }) {
   const props = {
     "aria-label": field.label,
     value: blank(value) ? "" : String(value),
     onChange: (e) => onChange(e.target.value),
     required: field.required,
   };
+  if (field.type === "link")
+    return (
+      <select {...props}>
+        <option value="">Choose…</option>
+        {[...new Set([...(choices || []), ...(blank(value) ? [] : [String(value)])])].map(
+          (x) => (
+            <option key={x}>{x}</option>
+          ),
+        )}
+      </select>
+    );
   if (field.type === "select" || field.type === "boolean")
     return (
       <select {...props}>
@@ -215,7 +227,17 @@ function Display({ field, value }) {
     );
   return <span title={String(value)}>{String(value)}</span>;
 }
-export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
+export function Workspace({
+  app,
+  onSave,
+  onBack,
+  onDeliver,
+  offline = false,
+  role = "admin",
+}) {
+  const admin = role === "admin",
+    canEdit = role !== "viewer";
+  const [choices, setChoices] = useState({});
   const [viewId, setViewId] = useState(app.views[0]?.id),
     [view, setView] = useState(
       app.views[0] || { layout: "table", filters: [] },
@@ -239,6 +261,13 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
       ),
     [app, view, query, attentionOnly],
   );
+  useEffect(() => {
+    if (offline) return;
+    for (const f of app.fields.filter((f) => f.type === "link"))
+      request(`/apps/${app.id}/options?field=${encodeURIComponent(f.id)}`)
+        .then((list) => setChoices((c) => ({ ...c, [f.id]: list })))
+        .catch(() => {});
+  }, [app.id, app.version]);
   const attention = app.rows.filter((r) => needsAttention(app, r)).length;
   const savedView = app.views.find((v) => v.id === viewId);
   const dirty = JSON.stringify(view) !== JSON.stringify(savedView);
@@ -307,6 +336,10 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
     app.fields.find((f) => f.type === "text") ||
     app.fields[0];
   const groupField = app.fields.find((f) => f.id === view.groupField);
+  const titleOf = (r) => String(r.values[titleField.id] || "Untitled record");
+  const dateFields = app.fields.filter((f) => f.type === "date");
+  const calendarField =
+    dateFields.find((f) => f.id === view.groupField) || dateFields[0];
   const groupOptions =
     groupField?.type === "select"
       ? [...groupField.options, ""]
@@ -329,7 +362,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
           </p>
         </div>
         <div className="r-actions">
-          <Btn
+          {admin && <Btn
             icon={Download}
             onClick={() => {
               download(
@@ -344,16 +377,16 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
             }}
           >
             Backup
-          </Btn>
-          {!offline && (
+          </Btn>}
+          {!offline && admin && (
             <Btn icon={Upload} onClick={() => setModal("merge")}>
               Update from file
             </Btn>
           )}
-          <Btn icon={Settings2} onClick={() => setModal("settings")}>
+          {admin && <Btn icon={Settings2} onClick={() => setModal("settings")}>
             App settings
-          </Btn>
-          {!offline && (
+          </Btn>}
+          {!offline && admin && (
             <Btn
               icon={ArrowUpRight}
               primary
@@ -371,7 +404,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
         </span>
         <span>{app.rows.length.toLocaleString()} records</span>
         <span>{app.fields.length} fields</span>
-        {!offline && (
+        {!offline && admin && (
           <button onClick={() => setModal("history")}>
             <History size={13} /> History & undo
           </button>
@@ -398,6 +431,12 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
           </button>
         </div>
       )}
+      <Reminders
+        app={app}
+        titleOf={titleOf}
+        onOpen={edit}
+        onDownload={(text) => download("reminders.ics", text, "text/calendar")}
+      />
       <section className="r-data-panel">
         <div className="r-viewbar">
           <div className="r-tabs" role="tablist" aria-label="Saved views">
@@ -419,19 +458,20 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                 {v.name}
               </button>
             ))}
-            <button
+            {admin && <button
               aria-label="Save as new view"
               disabled={app.views.length >= 20}
               onClick={() => setModal("view")}
             >
               <Plus size={17} />
-            </button>
+            </button>}
           </div>
           <div className="r-layouts" aria-label="View layout">
             {[
               ["table", "Table", LayoutList],
               ["board", "Board", Columns3],
               ["dashboard", "Dashboard", ChartNoAxesCombined],
+              ...(dateFields.length ? [["calendar", "Calendar", History]] : []),
             ].map(([id, label, Icon]) => (
               <button
                 key={id}
@@ -443,9 +483,13 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                     ...view,
                     layout: id,
                     groupField:
-                      view.groupField ||
-                      app.fields.find((f) => f.type === "select")?.id ||
-                      "",
+                      id === "calendar"
+                        ? calendarField.id
+                        : view.layout === "calendar"
+                          ? app.fields.find((f) => f.type === "select")?.id || ""
+                          : view.groupField ||
+                            app.fields.find((f) => f.type === "select")?.id ||
+                            "",
                   })
                 }
               >
@@ -491,14 +535,14 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
             >
               Export {rows.length} rows
             </Btn>
-            <Btn
+            {canEdit && <Btn
               icon={Plus}
               primary
               disabled={busy || app.rows.length >= 5000}
               onClick={() => edit()}
             >
               Add record
-            </Btn>
+            </Btn>}
           </div>
         </div>
         {(filterOpen || dirty) && (
@@ -633,7 +677,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                 </div>
               </>
             )}
-            {dirty && (
+            {dirty && admin && (
               <div className="r-view-save">
                 <span>
                   View changes aren’t saved yet. Search and attention toggles
@@ -672,7 +716,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
             )}
           </div>
         )}
-        {selected.length > 0 && (
+        {canEdit && selected.length > 0 && (
           <div className="r-bulk">
             <b>{selected.length} selected</b>
             <select
@@ -695,6 +739,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                 field={app.fields.find((f) => f.id === bulkField)}
                 value={bulkValue}
                 onChange={setBulkValue}
+                choices={choices[bulkField]}
               />
             )}
             <Btn disabled={!bulkField || busy} onClick={() => setModal("bulk")}>
@@ -811,7 +856,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                     ? "Clear your search or adjust the filters."
                     : "Add a record or import a spreadsheet update to start using this app."}
                 </p>
-                {!app.rows.length && (
+                {!app.rows.length && canEdit && (
                   <Btn primary icon={Plus} onClick={() => edit()}>
                     Add record
                   </Btn>
@@ -874,7 +919,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                         const id = e.dataTransfer.getData(
                           "text/atelier-record",
                         );
-                        if (!busy && app.rows.some((r) => r.id === id))
+                        if (canEdit && !busy && app.rows.some((r) => r.id === id))
                           move(id, value);
                       }}
                     >
@@ -902,7 +947,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                           <button
                             className="r-board-card"
                             key={r.id}
-                            draggable={!busy}
+                            draggable={!busy && canEdit}
                             onDragStart={(e) =>
                               e.dataTransfer.setData(
                                 "text/atelier-record",
@@ -952,6 +997,29 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
               </div>
             )}
           </div>
+        )}
+        {view.layout === "calendar" && calendarField && (
+          <>
+            <Field label="Date field">
+              <select
+                value={calendarField.id}
+                onChange={(e) => setView({ ...view, groupField: e.target.value })}
+              >
+                {dateFields.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Calendar
+              app={app}
+              rows={rows}
+              field={calendarField}
+              titleOf={titleOf}
+              onOpen={edit}
+            />
+          </>
         )}
         {view.layout === "dashboard" && (
           <div className="r-dashboard">
@@ -1061,12 +1129,13 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
       </p>
       {editor && (
         <Modal
-          title={editor.id ? "Edit record" : "Add record"}
+          title={!canEdit ? "Record" : editor.id ? "Edit record" : "Add record"}
           onClose={() => !busy && setEditor(null)}
         >
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (!canEdit) return;
               run(async () => {
                 const record = {
                   id: editor.id || crypto.randomUUID(),
@@ -1089,6 +1158,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
                 <Field key={f.id} label={f.label + (f.required ? " *" : "")}>
                   <ValueInput
                     field={f}
+                    choices={choices[f.id]}
                     value={editor.values[f.id]}
                     onChange={(v) =>
                       setEditor({
@@ -1101,7 +1171,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
               ))}
             </div>
             <div className="r-dialog-actions">
-              {editor.id && (
+              {canEdit && editor.id && (
                 <Btn
                   type="button"
                   icon={Copy}
@@ -1118,9 +1188,9 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
               >
                 Cancel
               </Btn>
-              <Btn primary disabled={busy} type="submit">
+              {canEdit && <Btn primary disabled={busy} type="submit">
                 {busy ? "Saving…" : "Save record"}
-              </Btn>
+              </Btn>}
             </div>
             {error && (
               <p className="r-error-text" role="alert">
@@ -1128,6 +1198,9 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
               </p>
             )}
           </form>
+          {!offline && editor.id && (
+            <RecordDetails app={app} recordId={editor.id} request={request} />
+          )}
         </Modal>
       )}
       {modal === "view" && (
@@ -1229,6 +1302,7 @@ export function Workspace({ app, onSave, onBack, onDeliver, offline = false }) {
           app={app}
           busy={busy}
           error={error}
+          offline={offline}
           onClose={() => setModal("")}
           onSave={(next) =>
             run(async () => {
@@ -1363,7 +1437,15 @@ function NameDialog({ title, initial, onClose, onSubmit, busy, error }) {
     </Modal>
   );
 }
-function Settings({ app, onClose, onSave, busy, error }) {
+function Settings({ app, onClose, onSave, busy, error, offline }) {
+  const [tables, setTables] = useState([]);
+  useEffect(() => {
+    if (offline) return;
+    request("/apps")
+      .then((list) => Promise.all(list.map((a) => request(`/apps/${a.id}`))))
+      .then(setTables)
+      .catch(() => {});
+  }, []);
   const [name, setName] = useState(app.name),
     [description, setDescription] = useState(app.description),
     [fields, setFields] = useState(structuredClone(app.fields)),
@@ -1458,7 +1540,7 @@ function Settings({ app, onClose, onSave, busy, error }) {
                   })
                 }
               >
-                {FIELD_TYPES.map((t) => (
+                {FIELD_TYPES.filter((t) => !offline || t !== "link").map((t) => (
                   <option key={t}>{t}</option>
                 ))}
               </select>
@@ -1470,6 +1552,40 @@ function Settings({ app, onClose, onSave, busy, error }) {
                 />{" "}
                 Required
               </label>
+              {!offline && (
+                <label className="r-check-label">
+                  <input
+                    type="checkbox"
+                    checked={!!f.private}
+                    onChange={(e) => update(i, { private: e.target.checked })}
+                  />{" "}
+                  Private
+                </label>
+              )}
+              {f.type === "link" && (
+                <select
+                  aria-label={`${f.label} links to`}
+                  required
+                  value={f.link ? `${f.link.app}|${f.link.field}` : ""}
+                  onChange={(e) => {
+                    const [target, field] = e.target.value.split("|");
+                    update(i, { link: { app: target, field } });
+                  }}
+                >
+                  <option value="">Link to table and field…</option>
+                  {tables
+                    .filter((t) => t.id !== app.id)
+                    .flatMap((t) =>
+                      t.fields
+                        .filter((x) => !x.private && x.type !== "link")
+                        .map((x) => (
+                          <option key={t.id + x.id} value={`${t.id}|${x.id}`}>
+                            {t.name} → {x.label}
+                          </option>
+                        )),
+                    )}
+                </select>
+              )}
               {f.type === "select" && (
                 <input
                   className="r-options-input"
@@ -1633,7 +1749,9 @@ function Merge({ app, onClose, onDone }) {
     [key, setKey] = useState(app.fields[0].id),
     [plan, setPlan] = useState(null),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [showAll, setShowAll] = useState(false),
+    [dateOrder, setDateOrder] = useState("mdy");
   const run = async (fn) => {
     setBusy(true);
     setError("");
@@ -1656,18 +1774,19 @@ function Merge({ app, onClose, onDone }) {
         omitted columns and records are retained. Matching column names ignore
         case. Preview before applying.
       </p>
-      <Field label="Updated CSV or JSON file">
+      <Field label="Updated Excel, CSV or JSON file">
         <input
           type="file"
-          accept=".csv,.json,text/csv,application/json"
+          accept=".csv,.json,.xlsx,text/csv,application/json"
           onChange={(e) =>
             run(async () => {
               const f = e.target.files[0];
               if (!f) return;
               if (f.size > 5_000_000)
                 throw new Error("File must be below 5 MB.");
-              setInput(await f.text());
-              setFormat(f.name.endsWith(".json") ? "json" : "csv");
+              const excel = /\.xlsx$/i.test(f.name);
+              setInput(excel ? await toBase64(f) : await f.text());
+              setFormat(excel ? "xlsx" : /\.json$/i.test(f.name) ? "json" : "csv");
               setPlan(null);
             })
           }
@@ -1675,10 +1794,12 @@ function Merge({ app, onClose, onDone }) {
       </Field>
       <Field label="Or paste CSV">
         <textarea
-          value={input}
+          value={format === "xlsx" ? "" : input}
+          placeholder={format === "xlsx" ? "Excel file selected" : ""}
           rows={5}
           onChange={(e) => {
             setInput(e.target.value);
+            if (format === "xlsx") setFormat("csv");
             setPlan(null);
           }}
         />
@@ -1694,6 +1815,19 @@ function Merge({ app, onClose, onDone }) {
           >
             <option value="csv">CSV</option>
             <option value="json">JSON records</option>
+            {format === "xlsx" && <option value="xlsx">Excel</option>}
+          </select>
+        </Field>
+        <Field label="Slash dates are">
+          <select
+            value={dateOrder}
+            onChange={(e) => {
+              setDateOrder(e.target.value);
+              setPlan(null);
+            }}
+          >
+            <option value="mdy">Month/Day/Year</option>
+            <option value="dmy">Day/Month/Year</option>
           </select>
         </Field>
         <Field label="Match records by">
@@ -1723,6 +1857,7 @@ function Merge({ app, onClose, onDone }) {
                 input,
                 format,
                 keyField: key,
+                dateOrder,
               }),
             ),
           )
@@ -1751,7 +1886,7 @@ function Merge({ app, onClose, onDone }) {
             </b>
           </div>
           <div className="r-change-list">
-            {plan.changes.map((c, i) => (
+            {plan.changes.slice(0, showAll ? undefined : 50).map((c, i) => (
               <div key={i}>
                 <strong>
                   {c.key} <span className="r-chip">{c.kind}</span>
@@ -1768,10 +1903,19 @@ function Merge({ app, onClose, onDone }) {
             ))}
           </div>
           <p>
-            Showing {Math.min(50, plan.totalChanges)} of {plan.totalChanges}{" "}
-            changed records. Nothing is deleted. A checkpoint is saved before
+            Showing{" "}
+            {showAll ? plan.totalChanges : Math.min(50, plan.totalChanges)} of{" "}
+            {plan.totalChanges} changed records. Nothing is deleted. A checkpoint is saved before
             applying.
           </p>
+          {plan.totalChanges > 50 && !showAll && (
+            <Btn onClick={() => setShowAll(true)}>Show all changes</Btn>
+          )}
+          {plan.cleared > 0 && (
+            <p className="r-error-text" role="alert">
+              This update will erase {plan.cleared} existing values.
+            </p>
+          )}
           <Btn
             primary
             disabled={busy || !plan.totalChanges}
