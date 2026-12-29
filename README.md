@@ -1,12 +1,12 @@
 # Atelier
 
-**Work, composed.** A local operations workbench for transforming files, reconstructing public interfaces, building portable apps, and running inspectable workflows.
+**Turn a spreadsheet into an app you can use every day—and export the working app to your own repository.**
 
-This is working software, not a simulated dashboard. Tools produce downloadable artifacts; projects persist in SQLite; workflows execute in a background worker; GitHub delivery creates real branches and pull requests using the installation's own account.
+For people tracking projects, inventory, requests, or opportunities in a CSV and needing forms, saved views, status boards, and a useful overview. Atelier keeps the main workspace on your computer. It requires no AI subscription or cloud database.
 
 ## Run
 
-Requirements: **Node.js 24.13 or later**, npm, and a modern browser.
+Requires Node.js 24.13 or newer.
 
 ```sh
 npm ci
@@ -14,76 +14,58 @@ npm run build
 npm start
 ```
 
-Open **http://127.0.0.1:4391**. The server binds to loopback and accepts local Host/Origin values only. There are no bundled accounts, credentials, personal records, employer references, or analytics.
+Open http://127.0.0.1:4391 in your browser. The server accepts loopback connections only. Keep it running while using the workspace. Records and history are saved in `data/workspace.sqlite`; back up that directory while the server is stopped, or use each app's Backup action.
 
-Optional integrations:
+## The workflow
 
-- **Ollama:** run Ollama on this host, install a model appropriate for your hardware, and select it in Connections. No model is installed automatically. AI requests use a 4,096-token context and unload the model after completion.
-- **GitHub:** install [GitHub CLI](https://cli.github.com/) and run `gh auth login`. Each installation uses its own authenticated account. Tokens are not copied into the application database.
-- **API bearer credentials:** set environment variables named `ATELIER_SECRET_*` on the server host. Reference variable names in the request console. Do not paste credentials into projects.
+1. **Import and review.** Read CSV (including quoted fields and UTF-8 BOM) or a JSON array of flat objects. Check the inferred types, review sample rows, optionally remove exact duplicates, and give your app a purpose. Identifiers with leading zeros remain text.
+2. **Use the app.** Add, edit, and duplicate records through typed forms. Search every field; combine filters; sort numerically or alphabetically; select records for bulk updates or deletion. Configure required fields, choice lists, and attention rules for overdue dates or low quantities.
+3. **Build the views you need.** Save named table, board, or dashboard views. Move cards across status columns by dragging or editing. View counts, numeric totals, and grouped distributions. Search and attention toggles are temporary; layout, filters, grouping, and sorting are saved with the view.
+4. **Review incoming updates.** Import a newer spreadsheet, match on a unique key, and review additions and field-by-field changes before applying. Missing columns and omitted records are retained. Duplicate or empty keys stop the import. A stale preview cannot overwrite subsequent edits.
+5. **Deliver the result.** Choose the fields and records to include. Export a ZIP containing the actual app, or send it to your GitHub repository through a reviewed pull request. No automatic merge. The generated app has the same forms, views, search, board, dashboard, and CSV export, and saves changes in each browser.
 
-## Working capabilities
+Empty starting structures are included for project tracking, inventory, and client pipelines. They create real apps with no pretend records. Eight searchable help guides explain the full workflow and its limits.
 
-| Area           | Included                                                                                                                                                                                              |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workbench      | CSV cleanup, exact-key reconciliation, JSON formatting and conversion, sample-based schema inference, text comparison, PDF text-layer extraction, local-model tasks                                   |
-| Build Studio   | Public-page HTML/CSS inspection, design-token findings, editable source files, sandboxed live previews, leaf-text and color editing, portable record-app generation, optional local AI app generation |
-| Project checks | JavaScript syntax checking without execution, missing local file references, unsafe export paths, recognizable credential patterns, missing titles/viewports, basic image/button labels               |
-| Connections    | Host-owned GitHub CLI authentication, installed Ollama model selection, saved public API destinations, OpenAPI JSON operation import, real request console with explicit write approval               |
-| Automations    | Ordered step builder, manual execution, local intervals, host-local secret webhook URLs, persistent queues, completed-step checkpoints, failed-run resume                                             |
-| Delivery       | Checkpoints and restores, ZIP source download, existing-repository diff review, new delivery branches and pull requests, optional creation of private/public repositories under the connected account |
-| Help           | Searchable, in-app tutorials for tools, reconstruction, editing, data apps, automations, models, APIs, GitHub, and privacy                                                                            |
+## Persistence and recovery
 
-### Website reconstruction
+The main workspace uses SQLite. Each successful change records one of the last 20 checkpoints. Restoring a checkpoint also captures the state being replaced. Concurrent saves use a version check and return a conflict instead of overwriting another tab's changes.
 
-The inspector fetches public server-rendered HTML and up to four stylesheets. It extracts headings, navigation, color literals, font declarations, and editable markup. It removes source scripts, embeds, event handlers, and form actions. It does **not** recover private source code, original JavaScript behavior, authentication, databases, or private APIs. JavaScript-only sites may yield incomplete shells. Review reuse rights; external images, fonts, and styles may still require the internet.
+Backup downloads all fields and records. Restore backup creates a separate app, preserving existing apps. Checkpoints are not included in portable backups. Treat backup and exported files as containing your actual data.
 
-### Portable data applications
+## Exported apps
 
-The data-app builder accepts JSON records and creates a working searchable table, editor, counts, and JSON download. Edits persist in browser localStorage when available; edited values are stored as text. This is not a shared backend database. Initial records are included in exported source, so inspect the data before publishing.
+The ZIP contains `index.html`, `app.js`, `style.css`, data scripts, and a README. Small datasets also include `records.csv`; larger datasets can download CSV from inside the app. Unzip and open the HTML, or serve the files on any static host, including GitHub Pages. No Node server, build, external script, API key, or AI service is needed for the exported app.
 
-### GitHub delivery
+An export is a **snapshot**. Each visitor has independent browser storage. Changes do not synchronize with the source workspace or with other visitors. Browser storage under `file://` varies; a stable static-host URL is recommended. Storage failures are reported instead of claiming a successful save. Download backups regularly. Initial data is embedded in the files and is readable by anyone receiving them.
 
-Save a project, choose a repository, inspect its current diff, then approve delivery. The server verifies that the destination branch has not changed since review. Files are committed atomically on a new branch; an open pull request carries the proposed changes. Unrelated files remain in place. The default branch is never force-pushed or automatically merged. Export scanning blocks unsafe paths and several credential patterns, but users must still review their files.
+GitHub delivery requires GitHub CLI (`gh auth login`) on the host. Credentials stay in the CLI store. Existing-repository delivery previews file differences and rejects an outdated base commit. New repositories default to private. Publishing creates a branch and pull request for you to review.
 
-### Workflow execution
+## Limits
 
-Each step consumes the prior step's text output. Supported steps: clean CSV, format JSON, JSON-to-CSV, public URL inspection, local AI, and Markdown reporting. Runs persist their completed steps. Interrupted running steps become pending after a server restart; failed runs can resume without rerunning completed steps. Scheduling requires the process to remain running. Webhook endpoints are host-local; the application does not expose a public inbound webhook service.
-
-## Deployment and scope
-
-Atelier is currently a **single-operator local application**, suitable for individual installations. It is public source that anyone can install; it is **not** a shared hosted SaaS service. Do not bind or reverse-proxy this release onto an untrusted network. A public team service needs authentication, tenant isolation, authorization, centralized secrets, quotas, and stronger job isolation.
-
-Not included: arbitrary server-side code execution, private-app reverse engineering, browser workflow recording, full visual fidelity comparison, shared application databases/authentication, cloud deployment orchestration, MCP adapters, team collaboration, or model evaluation. There are no placeholder controls claiming those features. The included UI, tutorials, and tools describe their actual boundaries.
+- Single-user local workspace; 5,000 records, 24 fields, and 20 saved views per app.
+- CSV or JSON imports below 5 MB. JSON must be a flat array of objects. Dates use valid `YYYY-MM-DD` values. Date attention rules compare against today's date in UTC.
+- Choice fields support up to 50 choices. A board shows up to 200 matching cards; table pagination shows 50 at a time. Dashboard breakdowns show the top 20 groups. Search, filters, and totals operate on all records.
+- Spreadsheet imports are explicit, reviewed updates, not continuous Excel/Google Sheets synchronization.
+- No shared accounts, access controls, cross-user database, live collaboration, or hosted authentication.
+- CSV downloads neutralize formula prefixes with a leading apostrophe. Original values remain unchanged in the workspace and JSON backups.
+- Local workspace size depends on data and retained checkpoints. Avoid collecting large binary files or long document bodies in record fields.
 
 ## Development
 
 ```sh
-npm test
-npm run build
-npm audit
+npm run dev
+npm run check
+npm audit --audit-level high
 ```
 
-For development, start `node --watch server/index.js` in one terminal and `npm run dev` in another. Vite uses port 4390 and proxies `/api` to port 4391.
+`check` builds both the workspace and independent export runtime, then runs tests. The development browser uses port 4390 and proxies the local API at 4391. Build outputs are excluded from Git.
 
-Architecture:
+- `shared/records.js`: typed validation, filters, sorting, attention rules, CSV, and export projection.
+- `server/record-apps.js`: import analysis, reviewed merges, versioned app state, recovery, and portable delivery.
+- `src/product.jsx`: app library, creation flow, help, and delivery.
+- `src/records-ui.jsx`: the shared working app interface, used in both the workspace and exports.
+- `src/export-entry.jsx`: independent browser persistence and recovery.
 
-- `src/main.jsx`: workspaces, tool interfaces, source/visual editing, previews, tutorials, run traces, and delivery reviews.
-- `src/style.css`: responsive ivory, aubergine, and terracotta visual system. No remote fonts or illustration services.
-- `server/tools.js`: parsing, transformations, reconciliation, diffing, and website inspection.
-- `server/project-tools.js`: portable record apps and project checks.
-- `server/network.js`: size-bounded public HTTP requests; private addresses are blocked and approved DNS results are pinned to the socket connection.
-- `server/store.js`: SQLite persistence using Node's built-in SQLite module.
-- `server/index.js`: local API, job worker, checkpoint recovery, schedules, and artifact delivery.
-- `server/github.js`: host-owned authentication, secret/path checks, repository diffs, and branch/PR delivery.
-- `test/`: real unit and local HTTP integration tests using isolated temporary databases. Tests do not require models, accounts, or external services.
+The earlier general workbench's project/workflow API and stored data are retained for compatibility. Its disconnected tool dashboard has been replaced with the focused spreadsheet-to-app workflow.
 
-## Data and privacy
-
-Workspace records live in `data/workspace.sqlite`, excluded from Git. That directory may contain uploaded text, extracted documents, prompts, generated code, workflow inputs, run outputs, and activity. Protect it and its backups. Set `ATELIER_DATA_DIR` to change its location. Inspecting a URL or executing an API request contacts that external destination. Preview images, fonts, and styles can load externally; preview API requests, parent-window access, and form submission are restricted by sandbox/CSP.
-
-No copyrighted assets, credentials, or private source should be distributed without authorization. Use the in-app Help area for task-specific guidance.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+MIT licensed. See LICENSE.

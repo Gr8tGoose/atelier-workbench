@@ -1,6 +1,6 @@
 import { parse } from "csv-parse/sync";
 import { stringify } from "csv-stringify/sync";
-import * as cheerio from "cheerio";
+import * as cheerio from "./html.js";
 import { publicRequest } from "./network.js";
 export function csvRows(text) {
   return parse(text, {

@@ -1,4 +1,4 @@
-import * as cheerio from "cheerio";
+import * as cheerio from "./html.js";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { safeFiles } from "./github.js";

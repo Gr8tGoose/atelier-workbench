@@ -20,6 +20,7 @@ import {
   previewDelivery,
 } from "./github.js";
 import { dataApp, projectHealth } from "./project-tools.js";
+import { registerRecordApps } from './record-apps.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const store = openStore(
   process.env.ATELIER_DATA_DIR || path.join(root, "data"),
@@ -153,7 +154,7 @@ app.get(
   ),
 );
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, version: "0.1.0", mode: "local single-operator" }),
+  res.json({ ok: true, version: "0.2.0", mode: "local single-operator" }),
 );
 const previews = new Map();
 app.post(
@@ -691,6 +692,7 @@ app.get("/api/export-workspace", (_req, res) =>
       note: "Does not include credentials, connections, project files, or run outputs.",
     }),
 );
+registerRecordApps(app, {store,root,createProject,audit});
 if (existsSync(path.join(root, "dist"))) {
   app.use(express.static(path.join(root, "dist")));
   app.get("/{*path}", (_req, res) =>
@@ -698,7 +700,7 @@ if (existsSync(path.join(root, "dist"))) {
   );
 }
 app.use((error, _req, res, _next) =>
-  res.status(400).json({ error: error.message || "Request failed." }),
+  res.status(error.status || 400).json({ error: error.message || "Request failed." }),
 );
 app.listen(Number(process.env.PORT) || 4391, "127.0.0.1", () =>
   console.log("Atelier: http://127.0.0.1:4391"),

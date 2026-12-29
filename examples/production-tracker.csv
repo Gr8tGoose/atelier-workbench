@@ -1,0 +1,5 @@
+ID,Task,Owner,Status,Due date,Estimate
+TASK-001,Confirm specifications,Alex,Done,2027-01-10,3
+TASK-002,Prepare production files,Jordan,In progress,2027-01-15,8
+TASK-003,Review packaging,Casey,Blocked,2027-01-18,5
+TASK-004,Schedule delivery,Alex,To do,2027-01-25,2
