@@ -113,7 +113,7 @@ function createProject(name, files, extra = {}) {
 app.get("/api/health", (_req, res) =>
   res.json({
     ok: true,
-    version: "0.4.0",
+    version: "0.5.0",
     mode: shared ? "shared" : "local single-operator",
   }),
 );

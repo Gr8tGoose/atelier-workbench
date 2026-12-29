@@ -1175,7 +1175,8 @@ body {
   flex-shrink: 0;
 }
 .w-run-dot.success,
-.w-run-dot.completed {
+.w-run-dot.completed,
+.w-run-dot.succeeded {
   background: #39dfd0;
 }
 .w-error-text {
@@ -1604,5 +1605,109 @@ body {
   }
   .w-category:hover {
     transform: none;
+  }
+}
+
+.r-shell .r-brand {
+  color: #f2f7ff;
+}
+.w-delivery-preview {
+  background: #0e1520;
+  color: #abc7e5;
+  padding: 16px;
+  overflow: auto;
+  max-height: 340px;
+  font:
+    11px/1.6 ui-monospace,
+    monospace;
+}
+.w-c6 {
+  --card-accent: #70e39c;
+}
+.w-file-drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 20px;
+  border: 1px dashed #3b6680;
+  border-radius: 9px;
+  background: #112432;
+  overflow: hidden;
+  cursor: pointer;
+  color: #a8c9e1;
+}
+.w-file-drop > svg {
+  color: #39dfd0;
+}
+.w-file-drop strong {
+  font-size: 15px;
+  color: #d8eafd;
+}
+.w-file-drop span {
+  font-size: 11px;
+  color: #88accb;
+}
+.w-file-drop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.w-file-rules {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin-top: 24px;
+  align-items: end;
+}
+.w-file-rules > .r-field {
+  margin: 0;
+}
+.w-file-rules > label:not(.r-field) {
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #afc5df;
+}
+.w-file-table {
+  overflow: auto;
+  margin-bottom: 24px;
+}
+.w-file-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.w-file-table th {
+  text-align: left;
+  padding: 12px;
+}
+.w-file-table td {
+  padding: 12px;
+  border-bottom: 1px solid #2d3e55;
+  overflow-wrap: anywhere;
+  max-width: 280px;
+}
+.w-file-table td:nth-child(2) {
+  color: #71e2d3;
+}
+.w-file-table td:last-child {
+  white-space: nowrap;
+  color: #8daac8;
+}
+@media (max-width: 540px) {
+  .w-file-rules {
+    grid-template-columns: 1fr;
+  }
+  .w-file-drop {
+    padding: 30px 14px;
+  }
+  .w-file-drop span {
+    font-size: 9px;
   }
 }

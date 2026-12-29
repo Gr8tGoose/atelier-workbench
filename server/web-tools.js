@@ -121,22 +121,26 @@ export async function fetchPage(
     req.on("error", fail);
   });
   if (result.redirect)
-    return fetchPage(
-      new URL(result.redirect, url).href,
-      redirects + 1,
-      signal,
-    );
+    return fetchPage(new URL(result.redirect, url).href, redirects + 1, signal);
   return { url: url.href, ...result };
 }
-const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const entities = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
 const unescape = (s) =>
   s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,6});/gi, (all, e) => {
     if (e[0] !== "#") return entities[e.toLowerCase()] ?? all;
-    const n = Number(e[1].toLowerCase() === "x" ? "0" + e.slice(1) : e.slice(1));
+    const n = Number(
+      e[1].toLowerCase() === "x" ? "0" + e.slice(1) : e.slice(1),
+    );
     return n <= 0x10ffff ? String.fromCodePoint(n) : all;
   });
-const plain = (parts) =>
-  unescape(parts.join(" ")).replace(/\s+/g, " ").trim();
+const plain = (parts) => unescape(parts.join(" ")).replace(/\s+/g, " ").trim();
 // Reads the page once from left to right. Pattern matching across the whole
 // document could be made to stall the server by a hostile page.
 function scan(html, { open, close, text }) {
@@ -178,8 +182,7 @@ function scan(html, { open, close, text }) {
       // An unfinished tag ends the page.
       if (!a) return;
       const key = a[1].toLowerCase();
-      if (!attrs.has(key))
-        attrs.set(key, unescape(a[2] ?? a[3] ?? a[4] ?? ""));
+      if (!attrs.has(key)) attrs.set(key, unescape(a[2] ?? a[3] ?? a[4] ?? ""));
       at = attribute.lastIndex;
     }
     i = end.lastIndex;
@@ -274,6 +277,7 @@ export function inspectHTML(html, url) {
   };
 }
 export function registerWebTools(app, { createProject }) {
+  let inspecting = 0;
   app.post("/api/workbench/package", (req, res) => {
     if (req.user && req.user.role !== "admin")
       return res
@@ -307,6 +311,13 @@ export function registerWebTools(app, { createProject }) {
       return res
         .status(403)
         .json({ error: "Only an admin can use website inspection." });
+    if (inspecting >= 2)
+      return res
+        .status(429)
+        .json({
+          error: "Two inspections are already running. Try again shortly.",
+        });
+    inspecting++;
     try {
       if (typeof req.body?.url !== "string" || req.body.url.length > 2048)
         throw Error("Enter a URL below 2,048 characters.");
@@ -314,6 +325,8 @@ export function registerWebTools(app, { createProject }) {
       res.json(inspectHTML(html, url));
     } catch (e) {
       res.status(400).json({ error: e.message });
+    } finally {
+      inspecting--;
     }
   });
 }

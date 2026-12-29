@@ -27,7 +27,9 @@ import {
   Search,
   Square,
   Trash2,
+  Files,
 } from "lucide-react";
+import { FilesStudio } from "./files-studio.jsx";
 import { request, download, Btn, Field, Modal } from "./records-ui.jsx";
 import { tools, transform, formatOf } from "../shared/toolkit.js";
 
@@ -36,6 +38,7 @@ export const sections = [
   ["ai", "AI studio", Sparkles],
   ["automate", "Automations", Workflow],
   ["tools", "Toolbox", Braces],
+  ["files", "File studio", Files],
   ["inspect", "Website inspector", Globe],
   ["apps", "Data apps", Database],
   ["library", "Output library", FolderOpen],
@@ -367,6 +370,15 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
       setActive(null);
     }
   };
+  if (page === "files")
+    return (
+      <FilesStudio
+        handoff={(target, draft) => {
+          setSeed(draft);
+          navigate(target);
+        }}
+      />
+    );
   return (
     <div className="w-workbench">
       {error && (
@@ -498,7 +510,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                 "tools",
                 Braces,
                 "Toolbox",
-                "Fourteen focused utilities for text, JSON, CSV, encoding and data cleanup.",
+                "Fifteen focused utilities for text, JSON, CSV, encoding and data cleanup.",
                 "PRECISION TOOLS",
               ],
               [
@@ -514,6 +526,13 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                 "Data apps",
                 "Keep records, boards, dashboards and deadlines in working applications.",
                 "ORGANIZED OPERATIONS",
+              ],
+              [
+                "files",
+                Files,
+                "File studio",
+                "Preview batch filenames, package a clean ZIP, or combine text files into source material.",
+                "PREPARE & PACKAGE",
               ],
               [
                 "library",
@@ -1326,11 +1345,16 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                 icon={Sparkles}
                 onClick={() => {
                   setInstruction(recipes[5][1]);
-                  carry("ai", output, "json", name);
+                  carry("ai", inspectionSummary(inspection), "json", name);
                 }}
               >
-                Create AI build brief
+                Create AI build brief from summary
               </Btn>
+              <p className="w-fine">
+                The AI source uses selected headings, links, colors and a short
+                text excerpt to fit a small local model. Review it in AI studio;
+                the complete inspection remains in the result below.
+              </p>
             </div>
           )}
           {output && (
@@ -1433,6 +1457,20 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                       <button onClick={() => run(() => copy(a.content))}>
                         Copy
                       </button>
+                      <button onClick={() => setDelivery(a)}>
+                        Deliver to GitHub
+                      </button>
+                      <button
+                        onClick={() =>
+                          setRemove({
+                            kind: "artifacts",
+                            id: a.id,
+                            name: a.name,
+                          })
+                        }
+                      >
+                        Delete
+                      </button>
                     </div>
                   </article>
                 ))}
@@ -1478,6 +1516,32 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
 }
 function Shield() {
   return <span className="w-local-mark">●</span>;
+}
+function inspectionSummary(report) {
+  const summary = {
+    url: report.url,
+    title: report.title.slice(0, 200),
+    description: report.description.slice(0, 300),
+    headings: report.headings
+      .slice(0, 12)
+      .map((h) => ({ ...h, text: h.text.slice(0, 120) })),
+    links: report.links
+      .slice(0, 10)
+      .map((l) => ({ text: l.text.slice(0, 80), url: l.url.slice(0, 200) })),
+    colors: report.colors.slice(0, 12),
+    textExcerpt: report.text.slice(0, 1200),
+    limitations: report.limitations,
+    selection: "Selected report summary, not the complete page.",
+  };
+  while (new TextEncoder().encode(JSON.stringify(summary)).length > 6000) {
+    if (summary.links.length) summary.links.pop();
+    else if (summary.headings.length) summary.headings.pop();
+    else {
+      summary.textExcerpt = summary.textExcerpt.slice(0, -100);
+      if (!summary.textExcerpt) break;
+    }
+  }
+  return JSON.stringify(summary, null, 2);
 }
 
 function OutputDelivery({ artifact, onClose }) {

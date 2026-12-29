@@ -166,7 +166,11 @@ export function writeCSV(data) {
 // JSON is re-laid out from its own tokens, so numbers, key order and repeated
 // keys come through exactly as written.
 const tokens = (input) => {
-  JSON.parse(input);
+  try {
+    JSON.parse(input);
+  } catch (e) {
+    throw Error("Input is not valid JSON: " + e.message);
+  }
   return input.match(/"(?:[^"\\]+|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g);
 };
 function layout(input, indent) {
@@ -194,7 +198,8 @@ const decimal = (s) => {
   let end = digits.length;
   while (digits[end - 1] === "0") end--;
   if (!end) return "0";
-  const exponent = Number(m[4] || 0) - (m[3]?.length || 0) + digits.length - end;
+  const exponent =
+    Number(m[4] || 0) - (m[3]?.length || 0) + digits.length - end;
   return `${m[1]}${digits.slice(0, end)}e${exponent}`;
 };
 // Parses only when nothing would be rounded or overwritten.

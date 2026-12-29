@@ -200,6 +200,7 @@ function initialTemplate(t) {
   };
 }
 const guides = [
+  ["Prepare files in bulk", "File studio accepts up to 100 files and 25 MB per batch. Choose a prefix, literal find/replace, numbering or lowercase names, then review the new names. Download renamed ZIP creates a package without changing the originals. Repeated names and unsafe paths block packaging. Combine supported text files with headings, then review them in Toolbox or AI. Combining text is limited to 200 KB and AI has its own smaller context limit."],
   [
     "The connected workbench",
     "Start in Command center. Use Toolbox to clean or convert source material, AI studio to summarize or structure it, and Automations to repeat those steps. Save useful results in the Output library. Every output can be sent to AI, used as workflow input, downloaded, or reviewed as a new data app. Categories share your work rather than keeping separate copies of each task.",

@@ -1,37 +1,39 @@
 # Product and engineering decisions
 
-## Who this serves
+## Purpose
 
-A person managing a small operational dataset in Excel, Sheets, or CSV who repeatedly needs to find a record, update a status, see what needs attention, and hand someone a usable interface. Typical cases include inventory, delivery requests, a production queue, and a client pipeline.
+Atelier turns raw information into reusable work. Its categories connect collection, transformation, automation, organization and delivery. The spreadsheet-to-app system remains a complete category. Utility results, AI text, website reports and workflow outputs share an artifact library and handoff controls.
 
-The core promise is: **a spreadsheet in, a working app out**. Every primary feature supports that journey. Standalone developer utilities and the old broad dashboard are no longer the entry point.
+## ADR-001: Local workbench with explicit execution
 
-## A complete use case
+**Status:** Accepted for 0.5.
 
-1. Import `examples/production-tracker.csv` and review its types.
-2. Create an app with table, status board, and dashboard views.
-3. Update an estimate in its form; the dashboard total changes.
-4. Filter Status equals Blocked and save a named view.
-5. Import `examples/production-update.csv`, matching on ID. Review changes before applying. Missing rows and omitted columns remain intact.
-6. Restore the pre-import checkpoint if the file was wrong.
-7. Export selected fields to a standalone app. Open it separately, edit a record, reload, and verify browser persistence. The source workspace stays unchanged.
+### Context
 
-## Boundaries that matter
+Meaningful breadth must retain the data-integrity fixes in 0.4. Local operation, responsive memory use, visible execution and reusable results matter more than disconnected feature counts. Future commercial distribution is distinct from current hosted-service readiness.
 
-The workspace is the source of truth, stored in SQLite. An export is an independent snapshot, not a shared backend. This keeps delivery dependency-free and avoids pretending that a static ZIP provides authentication or team synchronization. Those would require a different deployment architecture.
+### Decision
 
-Deterministic validation and import planning do not depend on a language model. This makes errors reviewable and avoids spending tokens to clean a number or match an ID. AI is not placed in the critical path just to add an AI label.
+Retain Node/React/SQLite and isolated data-app logic. Add distinct record kinds for artifacts, workflows and runs. Each bounded workflow step consumes its preceding output. AI uses installed local Ollama models. Scheduling is visible, opt-in and pausable. No arbitrary shell commands or executable model-generated code run in this release.
 
-## Data integrity
+### Alternatives
 
-All workspace saves carry an expected version. A stale edit or import preview returns a conflict. Imports match on a declared, unique key; they do not use fuzzy matching or delete omitted records. A preview is an expiring, version-bound plan and is consumed once.
+Reviving legacy workers would restore hidden execution paths. Remote orchestration would introduce credentials and operating costs before the workflow is established. Native system utilities require a platform shell and permissions; a browser app cannot honestly claim system cleanup or window management.
 
-Each mutation validates the complete resulting dataset before writing and captures the previous state for recovery. Changing a field type can fail if existing records cannot convert. Required fields cannot silently become blank or whitespace-only values.
+### Consequences
 
-The same pure record logic and UI are used in the workspace and exported apps. Exports project only the selected fields and rows, remove view/rule references to omitted fields, and keep a stable browser-storage key per source app and hosted path. Data is chunked into local scripts so static apps can open without fetching JSON from file URLs.
+The workbench runs without cloud accounts; local AI needs Ollama. AI limits are explicit and results require review. Schedules repeat saved input while the server runs, rather than watching directories or inboxes. Large-document retrieval, cloud providers and OS actions need future designs rather than placeholder buttons.
 
-## Validation
+## Integrity and privacy
 
-Automated coverage includes type boundaries, leading-zero identifiers, whitespace headers, duplicate and missing keys, partial update retention, saved filters, sorting, attention rules, conflict handling, recovery, field/row projection, formula-safe CSV, and portable files. HTTP integration tests run against a temporary SQLite store. Manual browser verification covers the complete import/edit/reimport/undo/export path, exported edits surviving reload, and phone layouts.
+Preserve version-bound data-app writes, transactional updates, reviewed imports, linked-record checks, private-field projection and reversible CSV guards. AI does not mutate source rows. Private fields start excluded from AI context. Cloud model entries are rejected before text is sent. Shared-mode workbench access is admin-only.
 
-The app has explicit size and record limits. It has not been load-tested as a hosted multi-user service and is not presented as one.
+Website inspection uses public HTTP(S) retrieval with DNS pinning, redirect checks and resource bounds. Returned HTML remains untrusted text and is never executed. Generated text appears in editable text areas rather than injected HTML. Repository delivery previews changes and creates a pull request after explicit approval.
+
+## Commercial direction
+
+This release establishes a connected local toolbox. Selling a hosted product requires security review, account lifecycle, tenant isolation, licensing/billing decisions, update/distribution design, accessibility and broader performance validation. These are not implied by this release.
+
+## Verification
+
+Retain the data-app regression suite and add transform, workflow persistence, short-circuit failure, cancellation, busy/offline, schedule pause/restart, role, bound and website-boundary tests. Browser verification covers actual category handoffs and data-app review. Real installed-model inference is checked separately from controlled model fixtures.

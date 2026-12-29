@@ -1,8 +1,8 @@
 // Local AI, saved artifacts and repeatable workflows. Nothing here reads app
 // tables, runs code or sends anything anywhere but the Ollama on this computer.
 import { randomUUID } from "node:crypto";
-import { parse } from "csv-parse/sync";
-import { CSV_GUARD } from "../shared/records.js";
+import { transform, formatOf } from "../shared/toolkit.js";
+export { transform } from "../shared/toolkit.js";
 
 export const LIMITS = {
   text: 200_000,
@@ -17,7 +17,14 @@ export const LIMITS = {
   minInterval: 5,
   maxInterval: 10_080,
 };
-const OPERATIONS = ["trim", "dedupe", "sort", "json-format", "csv-to-json", "json-to-csv"];
+const OPERATIONS = [
+  "trim",
+  "dedupe",
+  "sort",
+  "json-format",
+  "csv-to-json",
+  "json-to-csv",
+];
 const FORMATS = ["text", "markdown", "json", "csv"];
 // Own record kinds, so nothing left over from older versions is picked up.
 const ARTIFACTS = "wbArtifacts",
@@ -26,83 +33,30 @@ const ARTIFACTS = "wbArtifacts",
 // Kept small so a 16 GB computer stays responsive.
 const OPTIONS = { num_ctx: 4096, num_predict: 768, temperature: 0.2 };
 
-const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const fail = (message, status = 400) =>
+  Object.assign(new Error(message), { status });
 const stamp = () => new Date().toISOString();
 const string = (value, label, max, { empty = false } = {}) => {
   if (typeof value !== "string" || (!empty && !value.trim()))
     throw fail(`${label} is required.`);
   if (value.length > max)
-    throw fail(`${label} must be ${max.toLocaleString("en-US")} characters or fewer.`);
+    throw fail(
+      `${label} must be ${max.toLocaleString("en-US")} characters or fewer.`,
+    );
   return value;
 };
 
-const lines = (text) => text.replace(/(\r?\n)+$/, "").split(/\r?\n/);
-const json = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch (e) {
-    throw fail(`Input is not valid JSON: ${e.message}`);
-  }
-};
-function toCsv(data) {
-  if (
-    !Array.isArray(data) ||
-    !data.length ||
-    data.some((x) => !x || typeof x !== "object" || Array.isArray(x))
-  )
-    throw fail("json-to-csv needs a non-empty array of objects.");
-  const columns = [...new Set(data.flatMap((x) => Object.keys(x)))];
-  if (!columns.length) throw fail("json-to-csv found no columns.");
-  // Same reversible formula guard as app exports.
-  const cell = (v) => {
-    let s = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-    if (typeof v !== "number" && (/^[=+@\-\t\r]/.test(s) || s.startsWith(CSV_GUARD)))
-      s = CSV_GUARD + s;
-    return `"${s.replaceAll('"', '""')}"`;
-  };
-  return [
-    columns.map(cell).join(","),
-    ...data.map((row) =>
-      columns.map((c) => cell(Object.hasOwn(row, c) ? row[c] : "")).join(","),
-    ),
-  ].join("\r\n");
-}
-function fromCsv(text) {
-  const unguard = (v) => (v.startsWith(CSV_GUARD) ? v.slice(CSV_GUARD.length) : v);
-  const rows = parse(text, { bom: true, skip_empty_lines: true });
-  if (!rows.length) throw fail("csv-to-json needs a header row.");
-  const header = rows[0].map(unguard);
-  if (new Set(header).size !== header.length)
-    throw fail("csv-to-json needs unique column names.");
-  return JSON.stringify(
-    rows.slice(1).map((row) => Object.fromEntries(header.map((h, i) => [h, unguard(row[i])]))),
-    null,
-    2,
-  );
-}
-export function transform(operation, text) {
-  switch (operation) {
-    case "trim":
-      return text.split(/\r?\n/).map((x) => x.trim()).join("\n").trim();
-    case "dedupe":
-      return [...new Set(lines(text))].join("\n");
-    case "sort":
-      return lines(text).sort((a, b) => a.localeCompare(b)).join("\n");
-    case "json-format":
-      return JSON.stringify(json(text), null, 2);
-    case "csv-to-json":
-      return fromCsv(text);
-    case "json-to-csv":
-      return toCsv(json(text));
-    default:
-      throw fail("Unknown transform.");
-  }
-}
-
 function ollamaAddress() {
-  const url = new URL(process.env.ATELIER_OLLAMA_URL || "http://127.0.0.1:11434");
-  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
-    throw new Error("ATELIER_OLLAMA_URL must point at Ollama on this computer.");
+  const url = new URL(
+    process.env.ATELIER_OLLAMA_URL || "http://127.0.0.1:11434",
+  );
+  if (
+    url.protocol !== "http:" ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+  )
+    throw new Error(
+      "ATELIER_OLLAMA_URL must point at Ollama on this computer.",
+    );
   return url.origin;
 }
 
@@ -152,10 +106,16 @@ export function registerWorkbench(server, { store, audit }) {
     } catch {
       if (signal?.aborted) throw fail("Cancelled.");
       if (limit.aborted) throw fail("Ollama did not answer in time.", 504);
-      throw fail("Ollama is not reachable on this computer. Start it and try again.", 503);
+      throw fail(
+        "Ollama is not reachable on this computer. Start it and try again.",
+        503,
+      );
     }
     if (!response.ok)
-      throw fail(`Ollama: ${String(data?.error || response.status).slice(0, 300)}`, 502);
+      throw fail(
+        `Ollama: ${String(data?.error || response.status).slice(0, 300)}`,
+        502,
+      );
     return data;
   };
   // Only models stored on this computer. Cloud entries are listed by Ollama too.
@@ -172,7 +132,10 @@ export function registerWorkbench(server, { store, audit }) {
       .sort((a, b) => (a.size || 0) - (b.size || 0));
   };
   const tooLong = (input, instruction) => {
-    if (Buffer.byteLength(input) + Buffer.byteLength(instruction) > LIMITS.aiBytes)
+    if (
+      Buffer.byteLength(input) + Buffer.byteLength(instruction) >
+      LIMITS.aiBytes
+    )
       throw fail(
         `The instruction and input together must be ${LIMITS.aiBytes.toLocaleString("en-US")} bytes or fewer for local AI.`,
       );
@@ -186,7 +149,11 @@ export function registerWorkbench(server, { store, audit }) {
     tooLong(input, step.instruction);
     // Checked before any text is sent. Nothing is ever downloaded.
     const models = await localModels(signal);
-    if (!models.some((m) => m.name === step.model || m.name === `${step.model}:latest`))
+    if (
+      !models.some(
+        (m) => m.name === step.model || m.name === `${step.model}:latest`,
+      )
+    )
       throw fail(
         `"${step.model}" is not a model installed on this computer. Cloud and remote models are not allowed.`,
       );
@@ -209,7 +176,10 @@ export function registerWorkbench(server, { store, audit }) {
       signal,
     );
     if (data.remote_host || data.remote_model)
-      throw fail("Ollama answered from a remote model, so the answer was discarded.", 502);
+      throw fail(
+        "Ollama answered from a remote model, so the answer was discarded.",
+        502,
+      );
     const output = data?.message?.content;
     if (data.done_reason === "length")
       throw fail(
@@ -220,12 +190,14 @@ export function registerWorkbench(server, { store, audit }) {
       throw fail("The input did not fit the model's context. Shorten it.", 502);
     if (typeof output !== "string" || !output.trim())
       throw fail("The model returned no text.", 502);
-    if (output.length > LIMITS.text) throw fail("The model's answer is too long.", 502);
+    if (output.length > LIMITS.text)
+      throw fail("The model's answer is too long.", 502);
     return output;
   };
 
   const saveArtifact = ({ name, content, format = "text", source }) => {
-    if (!FORMATS.includes(format)) throw fail(`Format must be one of ${FORMATS.join(", ")}.`);
+    if (!FORMATS.includes(format))
+      throw fail(`Format must be one of ${FORMATS.join(", ")}.`);
     if (store.list(ARTIFACTS).length >= LIMITS.artifacts)
       throw fail("The artifact library is full. Delete some artifacts first.");
     return store.save(ARTIFACTS, {
@@ -239,7 +211,11 @@ export function registerWorkbench(server, { store, audit }) {
   };
 
   const definition = (body) => {
-    if (!Array.isArray(body.steps) || !body.steps.length || body.steps.length > LIMITS.steps)
+    if (
+      !Array.isArray(body.steps) ||
+      !body.steps.length ||
+      body.steps.length > LIMITS.steps
+    )
       throw fail(`A workflow needs 1 to ${LIMITS.steps} steps.`);
     const steps = body.steps.map((s) => {
       if (s?.type === "transform" && OPERATIONS.includes(s.operation))
@@ -250,11 +226,16 @@ export function registerWorkbench(server, { store, audit }) {
     const interval = body.intervalMinutes ?? null;
     if (
       interval !== null &&
-      (!Number.isInteger(interval) || interval < LIMITS.minInterval || interval > LIMITS.maxInterval)
+      (!Number.isInteger(interval) ||
+        interval < LIMITS.minInterval ||
+        interval > LIMITS.maxInterval)
     )
-      throw fail(`The interval must be ${LIMITS.minInterval} to ${LIMITS.maxInterval} minutes.`);
+      throw fail(
+        `The interval must be ${LIMITS.minInterval} to ${LIMITS.maxInterval} minutes.`,
+      );
     const enabled = body.enabled === true;
-    if (enabled && interval === null) throw fail("Choose an interval before enabling a schedule.");
+    if (enabled && interval === null)
+      throw fail("Choose an interval before enabling a schedule.");
     return {
       name: string(body.name, "Name", LIMITS.name).trim(),
       input: string(body.input, "Input", LIMITS.text),
@@ -264,7 +245,9 @@ export function registerWorkbench(server, { store, audit }) {
     };
   };
   const nextTime = (w) =>
-    w.enabled ? new Date(Date.now() + w.intervalMinutes * 60_000).toISOString() : null;
+    w.enabled
+      ? new Date(Date.now() + w.intervalMinutes * 60_000).toISOString()
+      : null;
   const workflow = (id) => {
     const w = store.get(WORKFLOWS, id);
     if (!w) throw fail("Workflow not found.", 404);
@@ -302,22 +285,20 @@ export function registerWorkbench(server, { store, audit }) {
           started = performance.now();
           store.save(RUNS, result);
           if (step.type === "ai")
-            value = await inTurn(() => generate(step, value, controller.signal), controller.signal);
+            value = await inTurn(
+              () => generate(step, value, controller.signal),
+              controller.signal,
+            );
           else value = transform(step.operation, value);
           if (controller.signal.aborted) throw fail("Cancelled.");
-          if (value.length > LIMITS.text) throw fail("Step output is too large.");
+          if (value.length > LIMITS.text)
+            throw fail("Step output is too large.");
           current.status = "succeeded";
           current.ms = Math.round(performance.now() - started);
         }
         const last = w.steps.at(-1);
         const format =
-          last.type === "ai"
-            ? "markdown"
-            : ["json-format", "csv-to-json"].includes(last.operation)
-              ? "json"
-              : last.operation === "json-to-csv"
-                ? "csv"
-                : "text";
+          last.type === "ai" ? "markdown" : formatOf(last.operation);
         result.output = value;
         result.artifactId = saveArtifact({
           name: `${w.name} · ${result.startedAt.slice(0, 16).replace("T", " ")} UTC`,
@@ -335,7 +316,8 @@ export function registerWorkbench(server, { store, audit }) {
           current.ms = Math.round(performance.now() - started);
           current.error = result.error;
         }
-        for (const s of result.steps) if (s.status === "pending") s.status = "skipped";
+        for (const s of result.steps)
+          if (s.status === "pending") s.status = "skipped";
       }
       result.finishedAt = stamp();
       store.save(RUNS, result);
@@ -356,7 +338,10 @@ export function registerWorkbench(server, { store, audit }) {
         }
         store.save(WORKFLOWS, latest);
       }
-      audit("workflow", `Ran ${w.name}`, result.status, { runId: result.id, trigger });
+      audit("workflow", `Ran ${w.name}`, result.status, {
+        runId: result.id,
+        trigger,
+      });
       return result;
     } finally {
       running.delete(w.id);
@@ -367,7 +352,12 @@ export function registerWorkbench(server, { store, audit }) {
   for (const r of store.list(RUNS))
     if (r.status === "running") {
       for (const s of r.steps)
-        s.status = s.status === "running" ? "failed" : s.status === "pending" ? "skipped" : s.status;
+        s.status =
+          s.status === "running"
+            ? "failed"
+            : s.status === "pending"
+              ? "skipped"
+              : s.status;
       store.save(RUNS, {
         ...r,
         status: "failed",
@@ -383,10 +373,17 @@ export function registerWorkbench(server, { store, audit }) {
     () => {
       try {
         for (const w of store.list(WORKFLOWS)) {
-          if (!w.enabled || running.has(w.id) || Date.parse(w.nextRunAt) > Date.now()) continue;
+          if (
+            !w.enabled ||
+            running.has(w.id) ||
+            Date.parse(w.nextRunAt) > Date.now()
+          )
+            continue;
           w.nextRunAt = nextTime(w);
           store.save(WORKFLOWS, w);
-          run(w, "schedule").catch((e) => console.error("Scheduled run failed:", e.message));
+          run(w, "schedule").catch((e) =>
+            console.error("Scheduled run failed:", e.message),
+          );
         }
       } catch (e) {
         console.error("Scheduler error:", e.message);
@@ -411,10 +408,16 @@ export function registerWorkbench(server, { store, audit }) {
         const names = (await localModels()).map((m) => m.name);
         res.json({
           // Smallest first; the first one is the safe default.
-          ollama: { available: true, models: names, defaultModel: names[0] ?? null },
+          ollama: {
+            available: true,
+            models: names,
+            defaultModel: names[0] ?? null,
+          },
         });
       } catch (e) {
-        res.json({ ollama: { available: false, models: [], error: e.message } });
+        res.json({
+          ollama: { available: false, models: [], error: e.message },
+        });
       }
     }),
   );
@@ -424,14 +427,20 @@ export function registerWorkbench(server, { store, audit }) {
       const step = checkAi(body(req));
       const input = string(body(req).input, "Input", LIMITS.text);
       tooLong(input, step.instruction);
-      if (waiting) throw fail("The local model is busy. Try again when it finishes.", 409);
+      if (waiting)
+        throw fail("The local model is busy. Try again when it finishes.", 409);
       const controller = new AbortController();
       res.on("close", () => !res.writableFinished && controller.abort());
-      const output = await inTurn(() => generate(step, input, controller.signal), controller.signal);
+      const output = await inTurn(
+        () => generate(step, input, controller.signal),
+        controller.signal,
+      );
       res.json({ output, model: step.model });
     }),
   );
-  server.get(`${base}/artifacts`, (_req, res) => res.json(store.list(ARTIFACTS)));
+  server.get(`${base}/artifacts`, (_req, res) =>
+    res.json(store.list(ARTIFACTS)),
+  );
   server.post(
     `${base}/artifacts`,
     route(async (req, res) => {
@@ -441,7 +450,10 @@ export function registerWorkbench(server, { store, audit }) {
           name: string(name, "Name", LIMITS.name).trim(),
           content: string(content, "Content", LIMITS.text),
           format,
-          source: source == null ? undefined : string(source, "Source", 200, { empty: true }),
+          source:
+            source == null
+              ? undefined
+              : string(source, "Source", 200, { empty: true }),
         }),
       );
     }),
@@ -450,7 +462,9 @@ export function registerWorkbench(server, { store, audit }) {
     store.remove(ARTIFACTS, req.params.id);
     res.json({ ok: true });
   });
-  server.get(`${base}/workflows`, (_req, res) => res.json(store.list(WORKFLOWS)));
+  server.get(`${base}/workflows`, (_req, res) =>
+    res.json(store.list(WORKFLOWS)),
+  );
   server.get(
     `${base}/workflows/:id`,
     route(async (req, res) => res.json(workflow(req.params.id))),
@@ -499,7 +513,9 @@ export function registerWorkbench(server, { store, audit }) {
   });
   server.post(
     `${base}/workflows/:id/run`,
-    route(async (req, res) => res.json(await run(workflow(req.params.id), "manual"))),
+    route(async (req, res) =>
+      res.json(await run(workflow(req.params.id), "manual")),
+    ),
   );
   server.post(
     `${base}/workflows/:id/cancel`,
