@@ -717,7 +717,24 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
     }
     if (excluded !== undefined) s.excluded = excluded === true;
     s.revision++;
-    res.json(store.save(SOURCES, s));
+    // Contents never change, so batches follow the new revision when the hash
+    // still matches. Exclusion is checked separately, and each batch keeps the
+    // export name it was created with.
+    atomically(() => {
+      store.save(SOURCES, s);
+      for (const stored of inProject(BATCHES, s.projectId)) {
+        const live = running.get(stored.id)?.batch;
+        const b = live || stored;
+        const entry = b.sources.find(
+          (e) => e.sourceId === s.id && e.sha256 === s.sha256,
+        );
+        if (!entry) continue;
+        entry.revision = s.revision;
+        // A running batch saves itself at its next checkpoint.
+        if (!live) store.save(BATCHES, b);
+      }
+    });
+    res.json(s);
   });
   get("/sources/:id/text", (req, res) =>
     res.json({ pages: pagesOf(source(req.params.id)) }),
@@ -850,6 +867,7 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
       throw fail("This batch has already been read.", 409);
     if (running.size) throw fail("Another batch is running.", 409);
     const controller = new AbortController();
+    controller.batch = b;
     running.set(b.id, controller);
     b.status = "running";
     b.error = "";
@@ -916,7 +934,9 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
     same(b, "version", version);
     for (const entry of b.sources) {
       const s = source(entry.sourceId);
-      if (s.revision !== entry.revision || s.excluded)
+      if (s.excluded)
+        throw fail(`Include "${s.name}" again before approving.`, 409);
+      if (s.sha256 !== entry.sha256)
         throw fail(`"${s.name}" changed. Start a new batch.`, 409);
     }
     const included = b.records.filter((r) => r.include);

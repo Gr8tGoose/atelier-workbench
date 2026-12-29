@@ -51,8 +51,9 @@ async function fakeOllama(port) {
       const body = JSON.parse(raw);
       state.seen.push(body);
       if (state.hang) return;
-      const reply = state.answer(body.messages[1].content);
-      send({ message: { content: typeof reply === "string" ? reply : JSON.stringify(reply) }, done_reason: "stop" });
+      Promise.resolve(state.answer(body.messages[1].content)).then((reply) =>
+        send({ message: { content: typeof reply === "string" ? reply : JSON.stringify(reply) }, done_reason: "stop" }),
+      );
     });
   });
   await new Promise((r) => server.listen(port, "127.0.0.1", r));
@@ -460,5 +461,86 @@ test("editors, viewers and anonymous callers get nothing from intake", async () 
     }
   } finally {
     await s.stop();
+  }
+});
+
+test("renaming or re-including a source does not strand a batch", async () => {
+  const fake = await fakeOllama(4747);
+  const s = await start(4647);
+  try {
+    const p = await s.ok("/intake/projects", { name: "Names" });
+    const one = (await s.upload(p.id, "one.txt", "Client: One Co")).data;
+    const two = (await s.upload(p.id, "two.txt", "Client: Two Co")).data;
+    const edit = async (id, change) => {
+      const list = (await s.ok(`/intake/projects/${p.id}`)).sources;
+      return s.ok(`/intake/sources/${id}`, { revision: list.find((x) => x.id === id).revision, ...change }, "PUT");
+    };
+    let b = await s.ok(`/intake/projects/${p.id}/batches`, { name: "N", sourceIds: [one.id, two.id], fields: [fields[0]] });
+    await edit(one.id, { exportName: "first.txt" });
+    await edit(one.id, { excluded: true });
+    await edit(one.id, { excluded: false });
+    // Rename the second file while the first is still being read.
+    let renamed = false;
+    fake.answer = async (section) => {
+      if (!renamed) {
+        renamed = true;
+        await edit(two.id, { exportName: "second.txt" });
+      }
+      const name = /Client: (.+)/.exec(section)[1];
+      return found({ client: [name, `Client: ${name}`] });
+    };
+    await s.ok(`/intake/batches/${b.id}/run`, {});
+    b = await s.settled(b.id);
+    assert.equal(b.status, "awaiting-review", b.error);
+    await edit(two.id, { excluded: true });
+    const blocked = await s.call(`/intake/batches/${b.id}/finalize`, { version: b.version });
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.data.error, /Include/);
+    await edit(two.id, { excluded: false });
+    await s.ok(`/intake/batches/${b.id}/finalize`, { version: b.version });
+    const zip = await JSZip.loadAsync(Buffer.from(await (await s.raw(`/intake/batches/${b.id}/export?originals=${one.id},${two.id}`)).arrayBuffer()));
+    // Export names are the ones the batch was created with.
+    assert.deepEqual(Object.keys(zip.files).filter((n) => /^originals\/./.test(n)).sort(), ["originals/one.txt", "originals/two.txt"]);
+  } finally {
+    await s.stop();
+    await fake.close();
+  }
+});
+
+test("the internal mark follows workflows, runs and saved AI output", async () => {
+  const fake = await fakeOllama(4748);
+  const s = await start(4648);
+  try {
+    fake.answer = (input) => `summary of ${input}`;
+    const step = { type: "ai", model: "test-model", instruction: "Summarize" };
+    let w = await s.ok("/workbench/workflows", { name: "W", input: "client data", internal: true, steps: [step] });
+    assert.equal(w.internal, true);
+    w = await s.ok(`/workbench/workflows/${w.id}`, { name: "W2", input: "edited", steps: [step], version: w.version }, "PUT");
+    assert.equal(w.internal, true);
+    const run = await s.ok(`/workbench/workflows/${w.id}/run`, {});
+    assert.equal(run.internal, true);
+    const saved = await s.ok("/workbench/artifacts");
+    assert.equal(saved.find((a) => a.id === run.artifactId).internal, true);
+    // The same text saved again by the UI keeps the mark without a flag.
+    const copy = await s.ok("/workbench/artifacts", { name: "copy", content: run.output, format: "markdown" });
+    assert.equal(copy.internal, true);
+
+    const direct = await s.ok("/workbench/ai", { model: "test-model", instruction: "x", input: "private", internal: true });
+    assert.equal(direct.internal, true);
+    const kept = await s.ok("/workbench/artifacts", { name: "ai", content: direct.output, format: "markdown" });
+    assert.equal(kept.internal, true);
+    // Feeding internal output back in carries the mark onward.
+    const next = await s.ok("/workbench/ai", { model: "test-model", instruction: "x", input: kept.content });
+    assert.equal(next.internal, true);
+    const reused = await s.ok("/workbench/workflows", { name: "R", input: kept.content, steps: [{ type: "transform", operation: "trim" }] });
+    assert.equal(reused.internal, true);
+
+    const plain = await s.ok("/workbench/artifacts", { name: "public", content: "nothing secret", format: "text" });
+    assert.equal(plain.internal, undefined);
+    const open = await s.ok("/workbench/ai", { model: "test-model", instruction: "x", input: "public" });
+    assert.equal(open.internal, undefined);
+  } finally {
+    await s.stop();
+    await fake.close();
   }
 });
