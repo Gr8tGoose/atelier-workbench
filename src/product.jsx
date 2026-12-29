@@ -22,7 +22,14 @@ import {
   X,
   Settings2,
 } from "lucide-react";
-import { Workspace, Btn, Modal, Field, request, SheetPicker } from "./records-ui.jsx";
+import {
+  Workspace,
+  Btn,
+  Modal,
+  Field,
+  request,
+  SheetPicker,
+} from "./records-ui.jsx";
 import {
   FIELD_TYPES,
   validateRows,
@@ -30,6 +37,8 @@ import {
   blank,
 } from "../shared/records.js";
 import { Login, toBase64 } from "./extras.jsx";
+import { Workbench, sections } from "./workbench.jsx";
+import "./workbench.css";
 
 const templates = [
   {
@@ -82,7 +91,11 @@ const templates = [
     fields: [
       ["Name", "text"],
       ["Role", "text"],
-      ["Stage", "select", ["Applied", "Phone screen", "Interview", "Offer", "Hired", "Declined"]],
+      [
+        "Stage",
+        "select",
+        ["Applied", "Phone screen", "Interview", "Offer", "Hired", "Declined"],
+      ],
       ["Email", "email"],
       ["Phone", "text", null, true],
       ["Desired pay", "number", null, true],
@@ -152,7 +165,14 @@ function initialTemplate(t) {
             field: date.id,
             statusField: status.id,
             doneValues: status.options.filter((x) =>
-              ["Done", "Won", "Lost", "Hired", "Declined", "Not required"].includes(x),
+              [
+                "Done",
+                "Won",
+                "Lost",
+                "Hired",
+                "Declined",
+                "Not required",
+              ].includes(x),
             ),
           },
     views: [
@@ -180,6 +200,26 @@ function initialTemplate(t) {
   };
 }
 const guides = [
+  [
+    "Prepare files in bulk",
+    "File studio accepts up to 100 files and 25 MB per batch. Choose a prefix, literal find/replace, numbering or lowercase names, then review the new names. Download renamed ZIP creates a package without changing the originals. Repeated names and unsafe paths block packaging. Combine supported text files with headings, then review them in Toolbox or AI. Combining text is limited to 200 KB and AI has its own smaller context limit.",
+  ],
+  [
+    "The connected workbench",
+    "Start in Command center. Use Toolbox to clean or convert source material, AI studio to summarize or structure it, and Automations to repeat those steps. Save useful results in the Output library. Every output can be sent to AI, used as workflow input, downloaded, or reviewed as a new data app. Categories share your work rather than keeping separate copies of each task.",
+  ],
+  [
+    "Use local AI",
+    "Start Ollama on this computer and install a small model. AI studio lists installed local models only. Choose a task, inspect the source, then run. Models unload after each task and one inference runs at a time. AI results are editable and never automatically change records. To use data-app records, choose the app and fields, load them, and review before running. Private fields are initially excluded. Local AI needs the local Ollama service; there are no fake or demo answers.",
+  ],
+  [
+    "Build and schedule automations",
+    "Give your recipe a name and source input. Add up to ten transform or local-AI steps. Each step uses the previous result. Save & run executes the recipe and records the outcome. Successful output is saved in the library. Choose an interval, save, then explicitly enable its schedule from Saved automations. Schedules repeat the saved input while Atelier is running; missed runs are skipped. Three consecutive scheduled failures pause the recipe. Pause stops future scheduling; cancel stops a current run. Editing a saved recipe pauses scheduling until you enable it again.",
+  ],
+  [
+    "Inspect a website and create a brief",
+    "Website inspector reads public HTML and shows titles, headings, links, forms, inline colors and text. It does not execute JavaScript, inspect private networks, fetch external styles, or discover backend behavior. Send the report to AI to create an original build brief. Use sites you are authorized to inspect. No output is executed as code.",
+  ],
   [
     "From spreadsheet to app",
     "Import a CSV exported from Excel or Google Sheets, or a JSON array of records. Review the detected field types and sample rows. IDs with leading zeros stay text. Dates use YYYY-MM-DD or US M/D/YYYY. Resolve invalid values before creating the app. Exact duplicate removal is optional. Your file is processed on this computer.",
@@ -210,7 +250,7 @@ const guides = [
   ],
   [
     "Understand the limits before sharing",
-    "Your main workspace is a single-user app running on this computer, limited to 5,000 records and 24 fields per app. Exported apps store changes in each visitor’s browser; they do not sync with the original app or with other visitors. Exported files contain the included data in readable form. This release has no shared user accounts, permission system, or multi-user database. Download backups before clearing browser data.",
+    "Data apps support up to 5,000 records and 24 fields. Exported data apps are independent browser copies, without live synchronization. Included fields are readable in exported files. Shared mode has basic roles, but AI, automations and inspection are admin-only; it has not had a comprehensive security review. Old exports and backups may still contain private data. This is a local workbench, not yet a commercial multi-tenant service.",
   ],
 ];
 export default function Product() {
@@ -233,7 +273,15 @@ export default function Product() {
 function Studio({ session }) {
   const role = session.shared ? session.user.role : "admin",
     admin = role === "admin";
-  const [page, setPage] = useState("apps"),
+  const [page, setPage] = useState(() =>
+      location.hash.startsWith("#app/")
+        ? "apps"
+        : sections.some((s) => "#" + s[0] === location.hash)
+          ? location.hash.slice(1)
+          : admin
+            ? "home"
+            : "apps",
+    ),
     [apps, setApps] = useState([]),
     [app, setApp] = useState(null),
     [create, setCreate] = useState(false),
@@ -243,6 +291,35 @@ function Studio({ session }) {
     [search, setSearch] = useState(""),
     [loading, setLoading] = useState(true),
     [restore, setRestore] = useState(false);
+  const [seed, setSeed] = useState(null),
+    [importSeed, setImportSeed] = useState(null);
+  const navigate = (next) => {
+    setPage(next);
+    setApp(null);
+    setError("");
+    if (next === "apps") refresh();
+  };
+  const importOutput = (content, format) => {
+    if (content.length > 200000)
+      throw Error("Use an output below 200,000 characters.");
+    let next = format;
+    if (!["json", "csv"].includes(next)) {
+      try {
+        const parsed = JSON.parse(content);
+        if (!Array.isArray(parsed)) throw Error();
+        next = "json";
+      } catch {
+        throw Error(
+          "Create a JSON array of flat records or a CSV first. Use AI to structure text into records, then review it.",
+        );
+      }
+    }
+    if (next === "json" && !Array.isArray(JSON.parse(content)))
+      throw Error("Data apps need a JSON array of flat records.");
+    setImportSeed({ input: content, format: next });
+    setPreset(null);
+    setCreate(true);
+  };
   const refresh = async () => {
     try {
       setApps(await request("/apps"));
@@ -266,7 +343,7 @@ function Studio({ session }) {
         ? "#help"
         : app
           ? "#app/" + encodeURIComponent(app.id)
-          : "#",
+          : "#" + page,
     );
   }, [page, app?.id]);
   const open = async (id) => {
@@ -287,8 +364,10 @@ function Studio({ session }) {
   };
   const createDone = (a) => {
     setCreate(false);
+    setImportSeed(null);
     setPreset(null);
     setApp(a);
+    setPage("apps");
     refresh();
   };
   return (
@@ -300,14 +379,27 @@ function Studio({ session }) {
           onClick={(e) => {
             e.preventDefault();
             setApp(null);
-            setPage("apps");
+            setPage(admin ? "home" : "apps");
             refresh();
           }}
         >
           <span>a</span>atelier<span className="r-brand-dot">.</span>
         </a>
-        <div className="r-product-label">SPREADSHEETS → APPS</div>
+        <div className="r-product-label">THE CONNECTED WORKBENCH</div>
         <nav>
+          {admin &&
+            sections
+              .filter((s) => s[0] !== "apps")
+              .map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  className={page === id ? "active" : ""}
+                  onClick={() => navigate(id)}
+                >
+                  <Icon size={18} />
+                  {label}
+                </button>
+              ))}
           <button
             className={page === "apps" ? "active" : ""}
             onClick={() => {
@@ -317,17 +409,19 @@ function Studio({ session }) {
             }}
           >
             <Layers3 size={18} />
-            Your apps
+            Data apps
           </button>
-          {admin && <button
-            onClick={() => {
-              setPreset(null);
-              setCreate(true);
-            }}
-          >
-            <Plus size={18} />
-            Create an app
-          </button>}
+          {admin && (
+            <button
+              onClick={() => {
+                setPreset(null);
+                setCreate(true);
+              }}
+            >
+              <Plus size={18} />
+              Create an app
+            </button>
+          )}
           <button
             className={page === "help" ? "active" : ""}
             onClick={() => setPage("help")}
@@ -349,10 +443,11 @@ function Studio({ session }) {
               Sign out {session.user.name}
             </button>
           )}
-          <strong>Your data. Your app.</strong>
-          <p>Build and run on your computer. Choose what you share.</p>
+          <strong>More power. Less friction.</strong>
+          <p>AI, tools, data and automation. One connected workspace.</p>
           <span>
-            <i className="r-dot" /> {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.4
+            <i className="r-dot" />{" "}
+            {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.5
           </span>
         </div>
       </aside>
@@ -365,7 +460,7 @@ function Studio({ session }) {
               ? "Help & tutorials"
               : app
                 ? app.name
-                : "Your apps"}
+                : sections.find((s) => s[0] === page)?.[1] || "Data apps"}
           </span>
           <button onClick={() => setPage("help")}>
             <BookOpen size={15} />
@@ -382,14 +477,23 @@ function Studio({ session }) {
               </button>
             </div>
           )}
-          {page === "help" ? (
+          {admin && page !== "apps" && page !== "help" ? (
+            <Workbench
+              page={page}
+              navigate={navigate}
+              apps={apps}
+              onImport={importOutput}
+              seed={seed}
+              setSeed={setSeed}
+            />
+          ) : page === "help" ? (
             <>
               <div className="r-heading">
                 <span className="r-kicker">MAKE SOMETHING PEOPLE CAN USE</span>
-                <h1>A clear path, from file to app.</h1>
+                <h1>Put the whole workbench to work.</h1>
                 <p>
-                  Practical tutorials for building, running, and delivering your
-                  app.
+                  Practical tutorials for AI, tools, automations, data apps and
+                  delivery.
                 </p>
               </div>
               <div className="r-search r-help-search">
@@ -437,85 +541,90 @@ function Studio({ session }) {
             />
           ) : (
             <>
-              {admin && <div className="r-home-intro">
-                <div>
-                  <span className="r-kicker">
-                    THE APP HIDING IN YOUR SPREADSHEET
-                  </span>
-                  <h1>
-                    Less spreadsheet.
-                    <br />
-                    <em>More getting things done.</em>
-                  </h1>
-                  <p>
-                    Turn a CSV into a working tracker—with forms, a status
-                    board, and a dashboard. Keep it private or export an app
-                    anyone can run.
-                  </p>
-                  <div className="r-actions">
-                    <Btn
-                      primary
-                      icon={Upload}
-                      onClick={() => {
-                        setPreset(null);
-                        setCreate(true);
-                      }}
-                    >
-                      Build from your spreadsheet
-                    </Btn>
-                    <button
-                      className="r-text-link"
-                      onClick={() =>
-                        document
-                          .getElementById("templates")
-                          ?.scrollIntoView({ behavior: "smooth" })
-                      }
-                    >
-                      Start with a structure <ArrowRight size={16} />
-                    </button>
-                  </div>
-                  <span className="r-home-detail">
-                    No AI subscription. No code required. Your data stays on
-                    this computer.
-                  </span>
-                </div>
-                <div className="r-outcome-card" aria-label="How Atelier works">
-                  <div className="r-file-label">
-                    <FileSpreadsheet size={23} />
-                    <span>
-                      YOUR CSV OR JSON
-                      <small>Projects, inventory, requests, contacts…</small>
+              {admin && (
+                <div className="r-home-intro">
+                  <div>
+                    <span className="r-kicker">
+                      THE APP HIDING IN YOUR SPREADSHEET
+                    </span>
+                    <h1>
+                      Less spreadsheet.
+                      <br />
+                      <em>More getting things done.</em>
+                    </h1>
+                    <p>
+                      Turn a CSV into a working tracker—with forms, a status
+                      board, and a dashboard. Keep it private or export an app
+                      anyone can run.
+                    </p>
+                    <div className="r-actions">
+                      <Btn
+                        primary
+                        icon={Upload}
+                        onClick={() => {
+                          setPreset(null);
+                          setCreate(true);
+                        }}
+                      >
+                        Build from your spreadsheet
+                      </Btn>
+                      <button
+                        className="r-text-link"
+                        onClick={() =>
+                          document
+                            .getElementById("templates")
+                            ?.scrollIntoView({ behavior: "smooth" })
+                        }
+                      >
+                        Start with a structure <ArrowRight size={16} />
+                      </button>
+                    </div>
+                    <span className="r-home-detail">
+                      No AI subscription. No code required. Your data stays on
+                      this computer.
                     </span>
                   </div>
-                  <div className="r-flow-line">
-                    <span />
-                    Structure once. Use every day.
-                    <span />
-                  </div>
-                  <div className="r-outcome-grid">
-                    <div>
-                      <LayoutList size={22} />
-                      <strong>Find & update</strong>
-                      <span>Typed forms · Search · Bulk edits</span>
+                  <div
+                    className="r-outcome-card"
+                    aria-label="How Atelier works"
+                  >
+                    <div className="r-file-label">
+                      <FileSpreadsheet size={23} />
+                      <span>
+                        YOUR CSV OR JSON
+                        <small>Projects, inventory, requests, contacts…</small>
+                      </span>
                     </div>
-                    <div>
-                      <Columns3 size={22} />
-                      <strong>Move work forward</strong>
-                      <span>Status boards · Saved views</span>
+                    <div className="r-flow-line">
+                      <span />
+                      Structure once. Use every day.
+                      <span />
                     </div>
-                    <div>
-                      <ChartNoAxesCombined size={22} />
-                      <strong>Know what matters</strong>
-                      <span>Totals · Attention rules</span>
-                    </div>
-                    <div>
-                      <ArrowUpRight size={22} />
-                      <strong>Make it yours</strong>
-                      <span>Working app · Own repository</span>
+                    <div className="r-outcome-grid">
+                      <div>
+                        <LayoutList size={22} />
+                        <strong>Find & update</strong>
+                        <span>Typed forms · Search · Bulk edits</span>
+                      </div>
+                      <div>
+                        <Columns3 size={22} />
+                        <strong>Move work forward</strong>
+                        <span>Status boards · Saved views</span>
+                      </div>
+                      <div>
+                        <ChartNoAxesCombined size={22} />
+                        <strong>Know what matters</strong>
+                        <span>Totals · Attention rules</span>
+                      </div>
+                      <div>
+                        <ArrowUpRight size={22} />
+                        <strong>Make it yours</strong>
+                        <span>Working app · Own repository</span>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>}
+              )}
               <div className="r-section-heading">
                 <div>
                   <span className="r-kicker">YOUR DAILY WORK, ORGANIZED</span>
@@ -523,20 +632,22 @@ function Studio({ session }) {
                     Your apps <small>{apps.length}</small>
                   </h2>
                 </div>
-                {admin && <div className="r-actions">
-                  <Btn icon={Upload} onClick={() => setRestore(true)}>
-                    Restore backup
-                  </Btn>
-                  <Btn
-                    icon={Plus}
-                    onClick={() => {
-                      setPreset(null);
-                      setCreate(true);
-                    }}
-                  >
-                    New app
-                  </Btn>
-                </div>}
+                {admin && (
+                  <div className="r-actions">
+                    <Btn icon={Upload} onClick={() => setRestore(true)}>
+                      Restore backup
+                    </Btn>
+                    <Btn
+                      icon={Plus}
+                      onClick={() => {
+                        setPreset(null);
+                        setCreate(true);
+                      }}
+                    >
+                      New app
+                    </Btn>
+                  </div>
+                )}
               </div>
               {loading ? (
                 <div className="r-empty">Loading your workspace…</div>
@@ -596,39 +707,41 @@ function Studio({ session }) {
                   </Btn>
                 </div>
               )}
-              {admin && (<>
-              <div className="r-section-heading" id="templates">
-                <div>
-                  <span className="r-kicker">
-                    START WITH THE JOB TO BE DONE
-                  </span>
-                  <h2>A useful starting structure.</h2>
-                  <p>
-                    Empty, ready-to-use apps. Add your records or import a
-                    matching spreadsheet.
-                  </p>
-                </div>
-              </div>
-              <div className="r-template-grid">
-                {templates.map((t) => (
-                  <button
-                    key={t.name}
-                    className="r-template"
-                    onClick={() => {
-                      setPreset(initialTemplate(t));
-                      setCreate(true);
-                    }}
-                  >
-                    <t.icon size={22} />
-                    <h3>{t.name}</h3>
-                    <p>{t.description}</p>
-                    <span>
-                      Use structure <ArrowRight size={14} />
-                    </span>
-                  </button>
-                ))}
-              </div>
-              </>)}
+              {admin && (
+                <>
+                  <div className="r-section-heading" id="templates">
+                    <div>
+                      <span className="r-kicker">
+                        START WITH THE JOB TO BE DONE
+                      </span>
+                      <h2>A useful starting structure.</h2>
+                      <p>
+                        Empty, ready-to-use apps. Add your records or import a
+                        matching spreadsheet.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="r-template-grid">
+                    {templates.map((t) => (
+                      <button
+                        key={t.name}
+                        className="r-template"
+                        onClick={() => {
+                          setPreset(initialTemplate(t));
+                          setCreate(true);
+                        }}
+                      >
+                        <t.icon size={22} />
+                        <h3>{t.name}</h3>
+                        <p>{t.description}</p>
+                        <span>
+                          Use structure <ArrowRight size={14} />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
               <div className="r-process">
                 <span>
                   <b>01</b> Import & validate
@@ -646,7 +759,7 @@ function Studio({ session }) {
           )}
         </div>
         <footer className="r-site-footer">
-          <span>ATELIER — FROM SPREADSHEET TO SOFTWARE.</span>
+          <span>ATELIER — TURN INFORMATION INTO ACTION.</span>
           <button onClick={() => setPage("help")}>
             How it works <ArrowUpRight size={13} />
           </button>
@@ -655,7 +768,11 @@ function Studio({ session }) {
       {create && (
         <CreateApp
           preset={preset}
-          onClose={() => setCreate(false)}
+          sourceSeed={importSeed}
+          onClose={() => {
+            setCreate(false);
+            setImportSeed(null);
+          }}
           onDone={createDone}
         />
       )}{" "}
@@ -704,11 +821,11 @@ function Studio({ session }) {
     </div>
   );
 }
-function CreateApp({ preset, onClose, onDone }) {
+function CreateApp({ preset, sourceSeed, onClose, onDone }) {
   const [stage, setStage] = useState(preset ? 2 : 1),
-    [input, setInput] = useState(""),
-    [format, setFormat] = useState("csv"),
-    [source, setSource] = useState(""),
+    [input, setInput] = useState(sourceSeed?.input || ""),
+    [format, setFormat] = useState(sourceSeed?.format || "csv"),
+    [source, setSource] = useState(sourceSeed ? "Workbench output" : ""),
     [name, setName] = useState(preset?.name || ""),
     [description, setDescription] = useState(preset?.description || ""),
     [analyzed, setAnalyzed] = useState(preset),
@@ -810,12 +927,16 @@ function CreateApp({ preset, onClose, onDone }) {
                   setSheet("");
                   const content = excel ? await toBase64(f) : await f.text();
                   if (excel) {
-                    const found = await request("/apps/sheets", { input: content });
+                    const found = await request("/apps/sheets", {
+                      input: content,
+                    });
                     setSheets(found.sheets);
                     setSheet(found.sheet);
                   }
                   setInput(content);
-                  setFormat(excel ? "xlsx" : /\.json$/i.test(f.name) ? "json" : "csv");
+                  setFormat(
+                    excel ? "xlsx" : /\.json$/i.test(f.name) ? "json" : "csv",
+                  );
                   setSource(f.name);
                   if (!name) setName(f.name.replace(/\.[^.]+$/, ""));
                 })
@@ -823,10 +944,15 @@ function CreateApp({ preset, onClose, onDone }) {
             />
           </div>
           {format === "xlsx" && (
-            <SheetPicker sheets={sheets} value={sheet} disabled={busy} onChange={(name) => {
-              setSheet(name);
-              setError("");
-            }} />
+            <SheetPicker
+              sheets={sheets}
+              value={sheet}
+              disabled={busy}
+              onChange={(name) => {
+                setSheet(name);
+                setError("");
+              }}
+            />
           )}
           <Field label="Or paste your data">
             <textarea
@@ -845,11 +971,16 @@ function CreateApp({ preset, onClose, onDone }) {
             <select value={format} onChange={(e) => setFormat(e.target.value)}>
               <option value="csv">CSV (first row contains field names)</option>
               <option value="json">JSON array of records</option>
-              {format === "xlsx" && <option value="xlsx">Excel workbook</option>}
+              {format === "xlsx" && (
+                <option value="xlsx">Excel workbook</option>
+              )}
             </select>
           </Field>
           <Field label="Slash dates are">
-            <select value={dateOrder} onChange={(e) => setDateOrder(e.target.value)}>
+            <select
+              value={dateOrder}
+              onChange={(e) => setDateOrder(e.target.value)}
+            >
               <option value="mdy">Month/Day/Year (US)</option>
               <option value="dmy">Day/Month/Year</option>
             </select>
@@ -898,13 +1029,14 @@ function CreateApp({ preset, onClose, onDone }) {
           </div>
           <p>
             Check inferred types before creating. Number fields reject text;
-            dates use YYYY-MM-DD or M/D/YYYY. Choose fields for a status board or use text
-            for unrestricted values.
+            dates use YYYY-MM-DD or M/D/YYYY. Choose fields for a status board
+            or use text for unrestricted values.
           </p>
           {analyzed.sheet && (
             <p>
               Importing sheet <b>{analyzed.sheet}</b>.
-              {analyzed.sheets.length > 1 && " Go back to choose a different one."}
+              {analyzed.sheets.length > 1 &&
+                " Go back to choose a different one."}
             </p>
           )}
           <div className="r-field-config">

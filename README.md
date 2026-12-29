@@ -1,8 +1,21 @@
 # Atelier
 
-**Turn a spreadsheet into an app you can use every day—and export the working app to your own repository.**
+**A connected local workbench for AI, automation, text and data tools, website inspection, and working data apps.**
 
-For people tracking projects, inventory, requests, or opportunities in a CSV and needing forms, saved views, status boards, and a useful overview. Atelier keeps the main workspace on your computer. It requires no AI subscription or cloud database.
+Turn raw information into reusable work: collect and clean it, transform it with local AI, repeat the process as an automation, organize records in an app, and deliver the result. Categories share the same outputs. The workspace runs on your computer, with SQLite persistence and no required AI subscription or cloud database.
+
+## Workspaces
+
+- **Command center:** launch workspaces and see saved outputs, automations, data apps and the local-AI connection.
+- **AI studio:** real local Ollama inference for briefs, actions, structured records, rewriting and build briefs. Choose source fields from data apps; private fields start excluded. Review generated text before using it.
+- **Automations:** build up to ten transform/AI steps, save recipes, run manually, inspect step outcomes, cancel active runs, and explicitly enable or pause interval schedules. Successful runs create library outputs. Schedules repeat saved input while the server runs; they do not watch folders or poll remote systems.
+- **Toolbox:** cleanup, deduplication, sorting, CSV/JSON conversion, JSON formatting/minification, email extraction, URL encoding/decoding, Unicode Base64, slugs, text statistics and line comparison.
+- **File studio:** preview batch filenames, detect collisions, download a renamed ZIP, or combine text files for AI and Toolbox. Processing stays in the browser; original files are unchanged. Batches are limited to 100 files and 25 MB.
+- **Website inspector:** inspect public HTML structure, headings, links, forms, inline colors and text. Send a bounded summary to AI for an original build brief. It does not execute scripts, inspect private networks, copy a backend, or download a working clone.
+- **Data apps:** reviewed spreadsheet import, forms, boards, dashboards, calendars, linked records, undo and standalone-app delivery.
+- **Output library:** save results, reuse them across categories, download files/ZIPs, or review repository changes and create a GitHub pull request.
+
+Example: clean CSV in Toolbox → extract structured records with AI → review them into a data app → save a reusable recipe → deliver a reviewed result. AI never automatically changes source records.
 
 ## Run
 
@@ -16,7 +29,13 @@ npm start
 
 Open http://127.0.0.1:4391 in your browser. The server accepts loopback connections only. Keep it running while using the workspace. Records and history are saved in `data/workspace.sqlite`; back up that directory while the server is stopped, or use each app's Backup action.
 
-## The workflow
+For AI, start Ollama on the same computer and install a small local text model. Installed models are discovered; cloud/remote entries are excluded. No automatic model downloads occur. Instructions plus input must fit 8,000 UTF-8 bytes. AI uses a 4,096-token context, 768-token output budget, one inference at a time and immediate model unloading. Oversized input, truncated output, busy models and connection failures return explicit errors. Utilities and data apps work without Ollama.
+
+Schedules support 5–10,080 minute intervals, skip missed runs after downtime, and pause after three consecutive scheduled failures. They run local transformations and local AI only. The old hidden worker modules are not restored. See Help & tutorials for complete flows.
+
+This is a local product foundation, **not a commercial multi-tenant service**. Shared-mode workbench APIs are admin-only. Security review, account recovery, licensing, billing, distribution, updates and hosted operations need separate work before selling a service. Existing exports remain independent and may retain previously included private values.
+
+## Data-app workflow
 
 1. **Import and review.** Read CSV (including quoted fields and UTF-8 BOM) or a JSON array of flat objects. Check the inferred types, review sample rows, optionally remove exact duplicates, and give your app a purpose. Identifiers with leading zeros remain text.
 2. **Use the app.** Add, edit, and duplicate records through typed forms. Search every field; combine filters; sort numerically or alphabetically; select records for bulk updates or deletion. Configure required fields, choice lists, and attention rules for overdue dates or low quantities.

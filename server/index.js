@@ -13,6 +13,8 @@ import {
 } from "./github.js";
 import { registerRecordApps } from "./record-apps.js";
 import { sharedAuth } from "./auth.js";
+import { registerWebTools } from "./web-tools.js";
+import { registerWorkbench } from "./workbench.js";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const store = openStore(
   process.env.ATELIER_DATA_DIR || path.join(root, "data"),
@@ -32,16 +34,20 @@ const app = express();
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   const host = (req.headers.host || "").split(":")[0];
-  if (
-    !["localhost", "127.0.0.1", publicOrigin?.hostname].includes(host)
-  )
+  if (!["localhost", "127.0.0.1", publicOrigin?.hostname].includes(host))
     return res
       .status(403)
       .json({ error: "This installation accepts local requests only." });
   const origin = req.headers.origin;
   // In shared mode every write must name the one address people sign in at.
-  if (shared && !["GET", "HEAD"].includes(req.method) && origin !== publicOrigin.origin)
-    return res.status(403).json({ error: "Cross-origin requests are blocked." });
+  if (
+    shared &&
+    !["GET", "HEAD"].includes(req.method) &&
+    origin !== publicOrigin.origin
+  )
+    return res
+      .status(403)
+      .json({ error: "Cross-origin requests are blocked." });
   if (
     origin &&
     origin !== publicOrigin?.origin &&
@@ -68,7 +74,10 @@ app.use((req, res, next) =>
     : parseBody(req, res, next),
 );
 if (shared) sharedAuth(app, store, publicOrigin.origin);
-else app.get("/api/session", (_req, res) => res.json({ shared: false, user: null }));
+else
+  app.get("/api/session", (_req, res) =>
+    res.json({ shared: false, user: null }),
+  );
 const route = (fn) => async (req, res, next) => {
   try {
     await fn(req, res);
@@ -102,7 +111,11 @@ function createProject(name, files, extra = {}) {
   });
 }
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, version: "0.4.0", mode: shared ? "shared" : "local single-operator" }),
+  res.json({
+    ok: true,
+    version: "0.5.0",
+    mode: shared ? "shared" : "local single-operator",
+  }),
 );
 app.get(
   "/api/connections/status",
@@ -149,7 +162,9 @@ app.post(
     res.json(await previewDelivery(p.files, req.body.repository));
   }),
 );
-registerRecordApps(app, {store,root,createProject,audit});
+registerRecordApps(app, { store, root, createProject, audit });
+registerWorkbench(app, { store, audit });
+registerWebTools(app, { createProject });
 if (existsSync(path.join(root, "dist"))) {
   app.use(express.static(path.join(root, "dist")));
   app.get("/{*path}", (_req, res) =>
@@ -157,9 +172,10 @@ if (existsSync(path.join(root, "dist"))) {
   );
 }
 app.use((error, _req, res, _next) =>
-  res.status(error.status || 400).json({ error: error.message || "Request failed." }),
+  res
+    .status(error.status || 400)
+    .json({ error: error.message || "Request failed." }),
 );
 app.listen(port, "127.0.0.1", () =>
   console.log(`Atelier: http://127.0.0.1:${port}`),
 );
-
