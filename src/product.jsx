@@ -205,6 +205,14 @@ const guides = [
     "Create an intake project and add UTF-8 text, CSV or text-based PDF files. Originals stay preserved. Preview delivery names, choose requested fields or a saved recipe, then run extraction. CSV values are mapped directly; documents use local AI with checked source quotes. Review values beside page/line evidence, correct mistakes and fill required fields or exclude records. Finalize explicitly to create a real data app and prepare a report, action list and draft reply. Download a ZIP with original copies only when selected. Save outputs to the library or send reviewed records into AI and automations. No messages are sent automatically. Scans need OCR before import; this release does not pretend to read images. Back up the whole intake project to preserve its sources and state.",
   ],
   [
+    "Resolve evidence and missing values",
+    "AI extraction can be wrong even when its quote is real. Check the source beside each field. Conflicting values appear as choices: choose one, inspect its evidence, then save the review. Manual corrections are clearly labeled. Required blanks block finalization until filled or the record is excluded. Cancelled or interrupted batches can resume completed sections. Restore always creates a separate project and requires a fresh review; approval is never trusted from a ZIP.",
+  ],
+  [
+    "Deliver and reuse an intake result",
+    "Finalize with Create a working data app selected to keep a linked table. Intake fields start as private text so exact IDs and dates survive; change field types or visibility deliberately in App settings. Saving report, actions and draft puts real internal outputs in the library. Download delivery ZIP to choose which originals leave the workspace. AI handoff divides large results into selectable whole-record parts; automation receives the full reviewed input within its 200,000-character limit and stores that copy. Project backups preserve sources, recipes and reviews, but created apps and library outputs require backing up the full installation data directory while Atelier is stopped.",
+  ],
+  [
     "Prepare files in bulk",
     "File studio accepts up to 100 files and 25 MB per batch. Choose a prefix, literal find/replace, numbering or lowercase names, then review the new names. Download renamed ZIP creates a package without changing the originals. Repeated names and unsafe paths block packaging. Combine supported text files with headings, then review them in Toolbox or AI. Combining text is limited to 200 KB and AI has its own smaller context limit.",
   ],
@@ -300,13 +308,20 @@ function Studio({ session }) {
   const [intakeDirty, setIntakeDirty] = useState(false);
   const setPage = (next) => {
     if (intakeDirty && next !== page) {
-      setError("Save or discard your intake review changes before leaving this workspace.");
+      setError(
+        "Save or discard your intake review changes before leaving this workspace.",
+      );
       return;
     }
     rawSetPage(next);
   };
   const navigate = (next) => {
-    if (intakeDirty && next !== page) { setError("Save or discard your intake review changes before leaving this workspace."); return; }
+    if (intakeDirty && next !== page) {
+      setError(
+        "Save or discard your intake review changes before leaving this workspace.",
+      );
+      return;
+    }
     setPage(next);
     setApp(null);
     setError("");
@@ -427,7 +442,10 @@ function Studio({ session }) {
           {admin && (
             <button
               onClick={() => {
-                if (intakeDirty) { setError("Save or discard your intake review changes first."); return; }
+                if (intakeDirty) {
+                  setError("Save or discard your intake review changes first.");
+                  return;
+                }
                 setPreset(null);
                 setCreate(true);
               }}
@@ -461,7 +479,7 @@ function Studio({ session }) {
           <p>AI, tools, data and automation. One connected workspace.</p>
           <span>
             <i className="r-dot" />{" "}
-            {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.5
+            {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.6
           </span>
         </div>
       </aside>
@@ -895,7 +913,9 @@ function CreateApp({ preset, sourceSeed, onClose, onDone }) {
       sheet,
     });
     setAnalyzed(a);
-    setFields(a.fields.map(f => sourceSeed?.internal ? {...f, private: true} : f));
+    setFields(
+      a.fields.map((f) => (sourceSeed?.internal ? { ...f, private: true } : f)),
+    );
     setSkipped([]);
     setStage(2);
   };
@@ -1047,7 +1067,9 @@ function CreateApp({ preset, sourceSeed, onClose, onDone }) {
             {source && <span>{source}</span>}
           </div>
           <p>
-            {sourceSeed?.internal && <strong>Internal source: all fields start private. </strong>}
+            {sourceSeed?.internal && (
+              <strong>Internal source: all fields start private. </strong>
+            )}
             Check inferred types before creating. Number fields reject text;
             dates use YYYY-MM-DD or M/D/YYYY. Choose fields for a status board
             or use text for unrestricted values.
@@ -1343,7 +1365,12 @@ function Delivery({ app, matching, onClose }) {
             <ShieldCheck size={20} />
             <span>
               Included data will be readable by anyone receiving the app files.
-              {app.fields.every(f => f.private) && <strong>All fields are private, so none are selected initially. Choose explicitly what this export may contain. </strong>}
+              {app.fields.every((f) => f.private) && (
+                <strong>
+                  All fields are private, so none are selected initially. Choose
+                  explicitly what this export may contain.{" "}
+                </strong>
+              )}
               Exclude private fields before publishing. Exported apps save edits
               in each browser; they are not shared databases.
             </span>

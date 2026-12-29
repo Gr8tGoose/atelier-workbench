@@ -1107,6 +1107,17 @@
   }
 }
 
-.ib-candidates { display: grid; gap: 14px; border-left: 3px solid #ffb445; padding: 12px; background: #ffb4450a; }
-.ib-candidates > div { display: grid; gap: 6px; }
-.ib-candidates small { overflow-wrap: anywhere; }
+.ib-candidates {
+  display: grid;
+  gap: 14px;
+  border-left: 3px solid #ffb445;
+  padding: 12px;
+  background: #ffb4450a;
+}
+.ib-candidates > div {
+  display: grid;
+  gap: 6px;
+}
+.ib-candidates small {
+  overflow-wrap: anywhere;
+}

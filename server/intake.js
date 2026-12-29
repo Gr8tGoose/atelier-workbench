@@ -96,11 +96,14 @@ const squash = (s) => s.normalize("NFC").replace(/\s+/g, " ").trim();
 const word = /[\p{L}\p{N}]/u;
 // The value must appear as written, not as a fragment of a longer token.
 function contains(quote, value) {
-  for (let at = quote.indexOf(value); at >= 0; at = quote.indexOf(value, at + 1)) {
+  for (
+    let at = quote.indexOf(value);
+    at >= 0;
+    at = quote.indexOf(value, at + 1)
+  ) {
     const before = quote[at - 1] || "",
       after = quote[at + value.length] || "";
-    const joined = (edge, side) =>
-      word.test(edge) && side && word.test(side);
+    const joined = (edge, side) => word.test(edge) && side && word.test(side);
     const number = /\d/.test(value);
     if (
       !joined(value[0], before) &&
@@ -198,17 +201,36 @@ const instructionFor = (fields) =>
 // A constrained response prevents small models from flattening each field into
 // a string and silently omitting its evidence. Verification remains mandatory.
 const schemaFor = (fields) => ({
-  type: "object", additionalProperties: false, required: ["fields"],
-  properties: { fields: {
-    type: "object", additionalProperties: false, required: fields.map(f => f.id),
-    properties: Object.fromEntries(fields.map(f => [f.id, {
-      type: "object", additionalProperties: false, required: ["value", "quote"],
-      properties: { value: { type: "string" }, quote: { type: "string" } },
-    }])),
-  } },
+  type: "object",
+  additionalProperties: false,
+  required: ["fields"],
+  properties: {
+    fields: {
+      type: "object",
+      additionalProperties: false,
+      required: fields.map((f) => f.id),
+      properties: Object.fromEntries(
+        fields.map((f) => [
+          f.id,
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["value", "quote"],
+            properties: {
+              value: { type: "string" },
+              quote: { type: "string" },
+            },
+          },
+        ]),
+      ),
+    },
+  },
 });
 
-export function registerIntake(server, { store, dataDir, audit, ai, createApp }) {
+export function registerIntake(
+  server,
+  { store, dataDir, audit, ai, createApp },
+) {
   const files = path.join(dataDir, "intake");
   const where = (source, extra = "") =>
     path.join(files, source.projectId, source.id + extra);
@@ -230,7 +252,10 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
       .reverse();
   const same = (item, field, value) => {
     if (item[field] !== value)
-      throw fail("This changed since you opened it. Reload and try again.", 409);
+      throw fail(
+        "This changed since you opened it. Reload and try again.",
+        409,
+      );
   };
   const atomically = (work) => {
     store.db.exec("SAVEPOINT intake");
@@ -243,7 +268,8 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
       throw e;
     }
   };
-  const pagesOf = (s) => JSON.parse(readFileSync(where(s, ".text.json"), "utf8"));
+  const pagesOf = (s) =>
+    JSON.parse(readFileSync(where(s, ".text.json"), "utf8"));
   const bytesOf = (s) => {
     const bytes = readFileSync(where(s));
     if (hash(bytes) !== s.sha256)
@@ -386,16 +412,23 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
   // Accepts a value only if it can be found again, word for word.
   function verify(b, entry, section, reply) {
     const fields = reply?.fields;
-    if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Bad reply.");
-    if (Object.keys(fields).some(key => !b.fields.some(f => f.id === key))) throw new Error("Bad reply.");
+    if (!fields || typeof fields !== "object" || Array.isArray(fields))
+      throw new Error("Bad reply.");
+    if (Object.keys(fields).some((key) => !b.fields.some((f) => f.id === key)))
+      throw new Error("Bad reply.");
     for (const f of b.fields) {
-      if (Object.hasOwn(fields, f.id) && (!fields[f.id] || typeof fields[f.id] !== "object" || Array.isArray(fields[f.id]))) throw new Error("Bad reply.");
+      if (
+        Object.hasOwn(fields, f.id) &&
+        (!fields[f.id] ||
+          typeof fields[f.id] !== "object" ||
+          Array.isArray(fields[f.id]))
+      )
+        throw new Error("Bad reply.");
     }
     for (const f of b.fields) {
       if (!Object.hasOwn(fields, f.id)) continue;
       const given = fields[f.id];
-      const value =
-          typeof given?.value === "string" ? squash(given.value) : "",
+      const value = typeof given?.value === "string" ? squash(given.value) : "",
         quote = typeof given?.quote === "string" ? squash(given.quote) : "";
       if (!value && (given?.value === "" || given?.value == null)) continue;
       const evidence =
@@ -413,7 +446,9 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
               : null;
       if (reason) {
         if (b.rejected.length === 200)
-          b.warnings.push("More than 200 values were rejected; not all are listed.");
+          b.warnings.push(
+            "More than 200 values were rejected; not all are listed.",
+          );
         if (b.rejected.length <= 200)
           b.rejected.push({
             sourceId: entry.sourceId,
@@ -435,8 +470,7 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
     const item = record(b, entry);
     for (const f of b.fields) {
       const list = entry.found[f.id] || [];
-      if (list.length === 1)
-        item.values[f.id] = { ...list[0], origin: "ai" };
+      if (list.length === 1) item.values[f.id] = { ...list[0], origin: "ai" };
       else if (list.length > 1) {
         item.values[f.id].candidates = list.slice(0, 10);
         b.warnings.push(
@@ -502,8 +536,10 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
             entry.done = i + 1;
             save();
           }
-          if (!Object.values(entry.found).some(values => values.length))
-            b.warnings.push(`${entry.exportName}: no source-backed values were extracted. Review this file manually or try another installed model.`);
+          if (!Object.values(entry.found).some((values) => values.length))
+            b.warnings.push(
+              `${entry.exportName}: no source-backed values were extracted. Review this file manually or try another installed model.`,
+            );
           b.records.push(settle(b, entry));
           entry.found = {};
         }
@@ -578,8 +614,7 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
         })),
     );
   // Keeps document text from turning into Markdown or HTML structure.
-  const md = (s) =>
-    squash(String(s)).replace(/[\\`*_[\]<>|]/g, "\\$&");
+  const md = (s) => squash(String(s)).replace(/[\\`*_[\]<>|]/g, "\\$&");
   const whereFrom = (e) =>
     !e
       ? ""
@@ -850,7 +885,8 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
       model = input.model || models[0];
       if (!models.includes(model))
         throw fail("Choose a model installed on this computer.");
-      const size = Buffer.byteLength(instructionFor(fields)) + LIMITS.chunkBytes;
+      const size =
+        Buffer.byteLength(instructionFor(fields)) + LIMITS.chunkBytes;
       if (size + 500 > ai.aiBytes) throw fail("Use shorter field names.");
     }
     if (inProject(BATCHES, p.id).length >= LIMITS.batches)
@@ -966,7 +1002,9 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
         `Fill in or exclude records with missing required fields: ${gaps
           .slice(0, 5)
           .map((g) => `${g.field} (${g.record})`)
-          .join(", ")}${gaps.length > 5 ? ` and ${gaps.length - 5} more` : ""}.`,
+          .join(
+            ", ",
+          )}${gaps.length > 5 ? ` and ${gaps.length - 5} more` : ""}.`,
       );
     if (b.warnings.length && acknowledge !== true)
       throw fail("Review the warnings, then acknowledge them.");
@@ -1021,7 +1059,11 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
   post("/batches/:id/outputs", (req, res) => {
     const b = completed(req.params.id);
     const kinds = body(req).kinds;
-    const titles = { report: "Report", actions: "Actions", draft: "Draft reply" };
+    const titles = {
+      report: "Report",
+      actions: "Actions",
+      draft: "Draft reply",
+    };
     if (
       !Array.isArray(kinds) ||
       !kinds.length ||
@@ -1035,7 +1077,9 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
         const old = b.artifacts[kind] && ai.getArtifact(b.artifacts[kind]);
         if (old) return old;
         if (made[kind].length > 200_000)
-          throw fail("This output is too large for the library. Export the ZIP.");
+          throw fail(
+            "This output is too large for the library. Export the ZIP.",
+          );
         const item = ai.saveArtifact({
           name: `${titles[kind]}: ${b.name}`.slice(0, 100),
           content: made[kind],
@@ -1116,7 +1160,10 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
       type: "nodebuffer",
       compression: "DEFLATE",
     });
-    if (Buffer.byteLength(manifest) > BACKUP_BYTES || data.length > BACKUP_BYTES)
+    if (
+      Buffer.byteLength(manifest) > BACKUP_BYTES ||
+      data.length > BACKUP_BYTES
+    )
       throw fail(
         "This project is too large for a project backup. Back up the whole Atelier data folder instead.",
       );
@@ -1146,8 +1193,7 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
     base + "/restore",
     express.raw({ type: "application/zip", limit: BACKUP_BYTES }),
     route(async (req, res) => {
-      if (!Buffer.isBuffer(req.body))
-        throw fail("Send a project backup ZIP.");
+      if (!Buffer.isBuffer(req.body)) throw fail("Send a project backup ZIP.");
       if (store.list(PROJECTS).length >= LIMITS.projects)
         throw fail("Delete an old project first.");
       const { data, contents } = await openBackup(req.body);
@@ -1309,9 +1355,7 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
         source: s,
         pages: pagesOf(s),
         rows:
-          s.type === "csv"
-            ? readCSV(decodeTextFile(bytesOf(s), s.name))
-            : null,
+          s.type === "csv" ? readCSV(decodeTextFile(bytesOf(s), s.name)) : null,
         records: 0,
       });
       return entry;
@@ -1409,7 +1453,9 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
         warnings.push(
           ...b.warnings
             .slice(0, 200)
-            .filter((w) => typeof w === "string" && !w.startsWith("Restored from"))
+            .filter(
+              (w) => typeof w === "string" && !w.startsWith("Restored from"),
+            )
             .map((w) => w.slice(0, 500)),
         );
     }

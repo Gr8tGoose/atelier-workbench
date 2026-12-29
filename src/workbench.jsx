@@ -182,7 +182,9 @@ export function Workbench({
     const timer = setInterval(() => refresh().catch(() => {}), 4000);
     return () => clearInterval(timer);
   }, [page]);
-  useEffect(() => { if (page === "library") refresh().catch(e => setError(e.message)); }, [page]);
+  useEffect(() => {
+    if (page === "library") refresh().catch((e) => setError(e.message));
+  }, [page]);
   const carry = (
     target,
     text = output || input,
@@ -194,7 +196,12 @@ export function Workbench({
       setError("Add input or run a tool first.");
       return;
     }
-    setSeed({ content: text, format: kind, name: label, internal: privateOutput });
+    setSeed({
+      content: text,
+      format: kind,
+      name: label,
+      internal: privateOutput,
+    });
     navigate(target);
   };
   const save = async (text = output, kind = format, label = name) => {
@@ -304,7 +311,12 @@ export function Workbench({
           placeholder="Name this result"
         />
       </Field>
-      {internal && <p className="w-fine">Internal source material. Review before downloading, sharing or creating another app.</p>}
+      {internal && (
+        <p className="w-fine">
+          Internal source material. Review before downloading, sharing or
+          creating another app.
+        </p>
+      )}
       <Btn icon={Save} disabled={busy} onClick={() => run(() => save())}>
         Save output
       </Btn>
@@ -382,7 +394,9 @@ export function Workbench({
     try {
       const r = await request(`/workbench/workflows/${flow.id}/run`, {});
       setSelectedRun(r);
-      setInternal(r.internal === true || flow.internal === true);
+      setInternal(
+        (previous) => previous || r.internal === true || flow.internal === true,
+      );
       setOutput(r.output || "");
       setFormat(
         flow.steps.at(-1)?.type === "ai"
@@ -931,6 +945,13 @@ export function Workbench({
                           );
                           if (!chosen.length)
                             throw Error("Choose at least one field.");
+                          setInternal(
+                            (previous) =>
+                              previous ||
+                              table.fields.some(
+                                (f) => f.private && chosen.includes(f.id),
+                              ),
+                          );
                           setInput(text);
                           setOutput("");
                         })
@@ -1204,7 +1225,11 @@ export function Workbench({
                   Saved automations{" "}
                   <span className="w-count">{flows.length}</span>
                 </h3>
-                {internal && <p className="w-fine">This automation stores a copy of internal intake records.</p>}
+                {internal && (
+                  <p className="w-fine">
+                    This automation stores a copy of internal intake records.
+                  </p>
+                )}
                 {!flows.length && (
                   <p>
                     Save your first recipe to run it again without rebuilding
@@ -1299,7 +1324,9 @@ export function Workbench({
                     className="w-run"
                     key={r.id}
                     onClick={() => {
-                      setInternal(r.internal === true);
+                      setInternal(
+                        (previous) => previous || r.internal === true,
+                      );
                       setSelectedRun(r);
                       setOutput(r.output || "");
                       setName(r.workflowName || r.name || "Automation result");
@@ -1464,7 +1491,12 @@ export function Workbench({
                       <span className="w-badge">{a.format}</span>
                     </div>
                     <h3>{a.name}</h3>
-                    {a.internal && <p className="w-fine"><strong>Internal intake output</strong> · Review source information before exporting or sharing.</p>}
+                    {a.internal && (
+                      <p className="w-fine">
+                        <strong>Internal intake output</strong> · Review source
+                        information before exporting or sharing.
+                      </p>
+                    )}
                     <small>{date(a.createdAt)}</small>
                     <pre>
                       {a.content.slice(0, 350)}
@@ -1473,26 +1505,48 @@ export function Workbench({
                     <div className="w-mini-actions">
                       <button
                         onClick={() =>
-                          carry("tools", a.content, a.format, a.name, a.internal === true)
+                          carry(
+                            "tools",
+                            a.content,
+                            a.format,
+                            a.name,
+                            a.internal === true,
+                          )
                         }
                       >
                         Open
                       </button>
                       <button
-                        onClick={() => carry("ai", a.content, a.format, a.name, a.internal === true)}
+                        onClick={() =>
+                          carry(
+                            "ai",
+                            a.content,
+                            a.format,
+                            a.name,
+                            a.internal === true,
+                          )
+                        }
                       >
                         Use in AI
                       </button>
                       <button
                         onClick={() =>
-                          carry("automate", a.content, a.format, a.name, a.internal === true)
+                          carry(
+                            "automate",
+                            a.content,
+                            a.format,
+                            a.name,
+                            a.internal === true,
+                          )
                         }
                       >
                         Automate
                       </button>
                       <button
                         onClick={() =>
-                          run(async () => onImport(a.content, a.format, a.internal === true))
+                          run(async () =>
+                            onImport(a.content, a.format, a.internal === true),
+                          )
                         }
                       >
                         Data app
@@ -1629,7 +1683,12 @@ function OutputDelivery({ artifact, onClose }) {
   return (
     <Modal title="Deliver this output" onClose={onClose}>
       <p>
-        {artifact.internal && <strong>Internal output: check private source information before sharing. </strong>}
+        {artifact.internal && (
+          <strong>
+            Internal output: check private source information before
+            sharing.{" "}
+          </strong>
+        )}
         Export {artifact.name} as a file package, or propose it in your own
         GitHub repository. Your content is included in readable form. Review the
         proposed change before creating a pull request.
