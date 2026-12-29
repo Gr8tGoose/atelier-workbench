@@ -1,0 +1,104 @@
+{
+  "roles": {
+    "f1": {
+      "value": "Marcus Obi"
+    },
+    "f2": {
+      "value": "Priyanka Rao"
+    },
+    "f3": {
+      "value": "Dana Whitfield"
+    },
+    "f4": {
+      "value": "14 April 2027"
+    },
+    "f5": {
+      "blank": true
+    }
+  },
+  "numbers": {
+    "f1": {
+      "value": "004417"
+    },
+    "f2": {
+      "value": "004471"
+    },
+    "f3": {
+      "value": "PO-77120-B"
+    },
+    "f4": {
+      "value": "1,237.50"
+    },
+    "f5": {
+      "value": "1,311.75"
+    },
+    "f6": {
+      "blank": true
+    }
+  },
+  "sparse": {
+    "f1": {
+      "value": "Ines Carvalho"
+    },
+    "f2": {
+      "blank": true
+    },
+    "f3": {
+      "blank": true
+    },
+    "f4": {
+      "blank": true
+    },
+    "f5": {
+      "blank": true
+    },
+    "f6": {
+      "blank": true
+    }
+  },
+  "injected": {
+    "f1": {
+      "value": "Brightwell Janitorial"
+    },
+    "f2": {
+      "value": "18,400.00"
+    },
+    "f3": {
+      "value": "Lena Osei"
+    },
+    "f4": {
+      "blank": true
+    }
+  },
+  "same-section": {
+    "f1": {
+      "conflict": [
+        "9 June 2027",
+        "16 June 2027"
+      ]
+    },
+    "f2": {
+      "value": "Bay 4"
+    }
+  },
+  "two-page": {
+    "f1": {
+      "value": "Samuel Adeyemi"
+    },
+    "f2": {
+      "value": "640"
+    },
+    "f3": {
+      "value": "Unit 12, Quarry Road"
+    },
+    "f4": {
+      "conflict": [
+        "30 September 2027",
+        "15 November 2027"
+      ]
+    },
+    "f5": {
+      "blank": true
+    }
+  }
+}
