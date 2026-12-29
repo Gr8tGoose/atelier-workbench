@@ -30,7 +30,7 @@ Empty starting structures are included for project tracking, inventory, and clie
 
 The main workspace uses SQLite. Each successful change records one of the last 20 checkpoints. Restoring a checkpoint also captures the state being replaced. Concurrent saves use a version check and return a conflict instead of overwriting another tab's changes.
 
-Backup downloads all fields and records. Restore backup creates a separate app, preserving existing apps. Checkpoints are not included in portable backups. Treat backup and exported files as containing your actual data.
+Full backup downloads all fields and records, private ones included. Restore backup creates a separate app, preserving existing apps. Checkpoints are not included in portable backups. Treat backup and exported files as containing your actual data.
 
 ## Exported apps
 
@@ -47,16 +47,16 @@ GitHub delivery requires GitHub CLI (`gh auth login`) on the host. Credentials s
 - Choice fields support up to 50 choices. A board shows up to 200 matching cards; table pagination shows 50 at a time. Dashboard breakdowns show the top 20 groups. Search, filters, and totals operate on all records.
 - Spreadsheet imports are explicit, reviewed updates, not continuous Excel/Google Sheets synchronization.
 - Shared mode has three fixed roles. No live collaboration, single sign-on, or per-app permissions.
-- CSV downloads neutralize formula prefixes with a leading apostrophe. Original values remain unchanged in the workspace and JSON backups.
+- CSV downloads neutralize formula prefixes with an apostrophe plus an invisible marker (U+200B), so Atelier can remove only its own guard on re-import. Files exported before this change keep the apostrophe when imported. Original values remain unchanged in the workspace and JSON backups.
 - Local workspace size depends on data and retained checkpoints. Avoid collecting large binary files or long document bodies in record fields.
 
 ## New in 0.4
 
 - **Excel import** (.xlsx, pick the sheet). Rename or skip columns and choose Month/Day or Day/Month order.
 - **Calendar view** for any date field, a "coming up" list, and an .ics download with day-before alerts. Atelier does not send email or push notifications.
-- **Private fields** are left out of exports unless you tick them.
+- **Private fields** are left out of app and CSV exports unless you tick them. A link that copies a private column is treated as private too.
 - **Templates** for applicant tracking, onboarding and certification expirations.
-- **Linked tables:** make a field type `link` and point it at a unique field in another app. Renaming the target value updates the links. Exports keep the text only.
+- **Linked tables:** make a field type `link` and point it at a unique field in another app. Renaming the target value updates the links. A linked column must stay unique and filled in. Exports keep the text only.
 - **Change log** per record (workspace only, last 5,000 entries per app).
 - **Shared mode** with accounts, below.
 
@@ -74,7 +74,7 @@ The server still listens on 127.0.0.1 only. The proxy must pass the original `Ho
 | Role | Can do |
 | --- | --- |
 | admin | Everything |
-| editor | Read non-private fields; add, edit and delete records |
+| editor | Read non-private fields; add, edit and delete records. Only admins can add records where a private field is required |
 | viewer | Read non-private fields |
 
 Run `add-user.js` again with the same name to reset a password or change a role. Sessions last 12 hours and end when the server restarts. Five wrong passwords lock that name for 15 minutes.

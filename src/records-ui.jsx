@@ -236,7 +236,10 @@ export function Workspace({
   role = "admin",
 }) {
   const admin = role === "admin",
-    canEdit = role !== "viewer";
+    canEdit = role !== "viewer",
+    canAdd = canEdit && app.canAddRecords !== false;
+  const [csvPrivate, setCsvPrivate] = useState(false);
+  const hasPrivate = app.fields.some((f) => f.private);
   const [choices, setChoices] = useState({});
   const [viewId, setViewId] = useState(app.views[0]?.id),
     [view, setView] = useState(
@@ -281,6 +284,13 @@ export function Workspace({
       setView(app.views[0]);
     }
   }, [app.version]);
+  const exportCsv = (withPrivate) =>
+    download(
+      `${app.name}.csv`,
+      "\ufeff" +
+        csvText(app, rows, app.fields.filter((f) => withPrivate || !f.private)),
+      "text/csv",
+    );
   const run = async (fn) => {
     setError("");
     setNote("");
@@ -376,7 +386,7 @@ export function Workspace({
               setNote("Backup downloaded. It includes all records and fields.");
             }}
           >
-            Backup
+            Full backup
           </Btn>}
           {!offline && admin && (
             <Btn icon={Upload} onClick={() => setModal("merge")}>
@@ -436,6 +446,9 @@ export function Workspace({
         titleOf={titleOf}
         onOpen={edit}
         onDownload={(text) => download("reminders.ics", text, "text/calendar")}
+        exportTitleOf={(r) =>
+          String((!titleField.private && r.values[titleField.id]) || "Reminder")
+        }
       />
       <section className="r-data-panel">
         <div className="r-viewbar">
@@ -529,13 +542,15 @@ export function Workspace({
           <div className="r-toolbar-end">
             <Btn
               icon={Download}
-              onClick={() =>
-                download(`${app.name}.csv`, csvText(app, rows), "text/csv")
-              }
+              onClick={() => {
+                if (!hasPrivate) return exportCsv(false);
+                setCsvPrivate(false);
+                setModal("csv");
+              }}
             >
               Export {rows.length} rows
             </Btn>
-            {canEdit && <Btn
+            {canAdd && <Btn
               icon={Plus}
               primary
               disabled={busy || app.rows.length >= 5000}
@@ -856,7 +871,7 @@ export function Workspace({
                     ? "Clear your search or adjust the filters."
                     : "Add a record or import a spreadsheet update to start using this app."}
                 </p>
-                {!app.rows.length && canEdit && (
+                {!app.rows.length && canAdd && (
                   <Btn primary icon={Plus} onClick={() => edit()}>
                     Add record
                   </Btn>
@@ -1221,6 +1236,30 @@ export function Workspace({
           }
         />
       )}
+      {modal === "csv" && (
+        <Modal title="Export CSV" onClose={() => setModal("")}>
+          <p>Private fields are left out unless you include them.</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={csvPrivate}
+              onChange={(e) => setCsvPrivate(e.target.checked)}
+            />{" "}
+            Include private fields:{" "}
+            {app.fields.filter((f) => f.private).map((f) => f.label).join(", ")}
+          </label>
+          <Btn
+            primary
+            disabled={!csvPrivate && app.fields.every((f) => f.private)}
+            onClick={() => {
+              exportCsv(csvPrivate);
+              setModal("");
+            }}
+          >
+            Download CSV
+          </Btn>
+        </Modal>
+      )}
       {modal === "bulk" && (
         <Modal title="Update selected records?" onClose={() => setModal("")}>
           <p>
@@ -1557,9 +1596,10 @@ function Settings({ app, onClose, onSave, busy, error, offline }) {
                   <input
                     type="checkbox"
                     checked={!!f.private}
+                    disabled={!!f.inheritedPrivate}
                     onChange={(e) => update(i, { private: e.target.checked })}
                   />{" "}
-                  Private
+                  {f.inheritedPrivate ? "Private (from linked field)" : "Private"}
                 </label>
               )}
               {f.type === "link" && (

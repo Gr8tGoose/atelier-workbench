@@ -271,10 +271,14 @@ export function needsAttention(
     );
   return false;
 }
+// Marks a cell Atelier guarded against spreadsheet formulas. The invisible
+// second character tells it apart from an apostrophe in someone's own data.
+export const CSV_GUARD = "'\u200B";
 export function csvText(app, rows = app.rows, fields = app.fields) {
   const quote = (v) => {
     let s = String(v ?? "");
-    if (typeof v !== "number" && /^'*[=+@\-\t\r]/.test(s)) s = "'" + s;
+    if (typeof v !== "number" && (/^[=+@\-\t\r]/.test(s) || s.startsWith(CSV_GUARD)))
+      s = CSV_GUARD + s;
     return '"' + s.replaceAll('"', '""') + '"';
   };
   return [

@@ -53,7 +53,7 @@ export function Calendar({ app, rows, field, titleOf, onOpen }) {
   );
 }
 
-export function Reminders({ app, titleOf, onOpen, onDownload }) {
+export function Reminders({ app, titleOf, exportTitleOf, onOpen, onDownload }) {
   const [days, setDays] = useState(14);
   if (!app.fields.some((f) => f.type === "date")) return null;
   const due = upcoming(app, days);
@@ -69,7 +69,7 @@ export function Reminders({ app, titleOf, onOpen, onDownload }) {
         <button
           className="r-btn"
           disabled={!due.length}
-          onClick={() => onDownload(icsText(app, due, titleOf))}
+          onClick={() => onDownload(icsText(app, due, exportTitleOf))}
         >
           Add to my calendar (.ics)
         </button>
