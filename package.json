@@ -1,6 +1,6 @@
 {
   "name": "atelier-workbench",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "private": true,
   "engines": {
@@ -10,7 +10,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build && vite build --config vite.export.config.js",
     "start": "node server/index.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js eval/intake/*.test.mjs",
     "check": "npm run build && npm test"
   },
   "dependencies": {
@@ -19,6 +19,7 @@
     "express": "^5.3.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.577.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "read-excel-file": "^9.3.33"

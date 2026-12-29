@@ -28,13 +28,16 @@ import {
   Square,
   Trash2,
   Files,
+  ClipboardList,
 } from "lucide-react";
 import { FilesStudio } from "./files-studio.jsx";
+import { Intake } from "./intake.jsx";
 import { request, download, Btn, Field, Modal } from "./records-ui.jsx";
 import { tools, transform, formatOf } from "../shared/toolkit.js";
 
 export const sections = [
   ["home", "Command center", Command],
+  ["intake", "Intake Batch", ClipboardList],
   ["ai", "AI studio", Sparkles],
   ["automate", "Automations", Workflow],
   ["tools", "Toolbox", Braces],
@@ -80,7 +83,16 @@ const localOperations = tools.filter((t) =>
   ].includes(t[0]),
 );
 const date = (value) => (value ? new Date(value).toLocaleString() : "—");
-export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
+export function Workbench({
+  page,
+  navigate,
+  apps,
+  onImport,
+  onOpenApp,
+  seed,
+  setSeed,
+  onIntakeDirty,
+}) {
   const [artifacts, setArtifacts] = useState([]),
     [flows, setFlows] = useState([]),
     [runs, setRuns] = useState([]),
@@ -88,6 +100,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
+    [internal, setInternal] = useState(seed?.internal === true),
     [query, setQuery] = useState("");
   const [input, setInput] = useState(seed?.content || ""),
     [output, setOutput] = useState(""),
@@ -151,9 +164,15 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
   }, []);
   useEffect(() => {
     if (seed) {
+      setInternal(seed.internal === true);
       setInput(seed.content || "");
       setName(seed.name || "");
       setFormat(seed.format || "text");
+      if (seed.intakeBatch) {
+        setSteps([{ type: "transform", operation: "json-format" }]);
+        setEditing(null);
+        setRepeatInterval(0);
+      }
       setOutput("");
       setSeed(null);
     }
@@ -163,17 +182,26 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
     const timer = setInterval(() => refresh().catch(() => {}), 4000);
     return () => clearInterval(timer);
   }, [page]);
+  useEffect(() => {
+    if (page === "library") refresh().catch((e) => setError(e.message));
+  }, [page]);
   const carry = (
     target,
     text = output || input,
     kind = format,
     label = name,
+    privateOutput = internal,
   ) => {
     if (!text) {
       setError("Add input or run a tool first.");
       return;
     }
-    setSeed({ content: text, format: kind, name: label });
+    setSeed({
+      content: text,
+      format: kind,
+      name: label,
+      internal: privateOutput,
+    });
     navigate(target);
   };
   const save = async (text = output, kind = format, label = name) => {
@@ -183,6 +211,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
       content: text,
       format: kind,
       source: page,
+      internal,
     });
     await refresh();
     setNotice("Saved to your output library.");
@@ -251,7 +280,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
   const outputBox = (
     <div className="w-editor w-output">
       <div className="w-editor-top">
-        <strong>Result</strong>
+        <strong>Result{internal ? " · Internal source material" : ""}</strong>
         <span>
           {output
             ? `${output.length.toLocaleString()} characters`
@@ -282,6 +311,12 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
           placeholder="Name this result"
         />
       </Field>
+      {internal && (
+        <p className="w-fine">
+          Internal source material. Review before downloading, sharing or
+          creating another app.
+        </p>
+      )}
       <Btn icon={Save} disabled={busy} onClick={() => run(() => save())}>
         Save output
       </Btn>
@@ -293,7 +328,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
       </Btn>
       <Btn
         icon={Database}
-        onClick={() => run(async () => onImport(output, format))}
+        onClick={() => run(async () => onImport(output, format, internal))}
       >
         Create data app
       </Btn>
@@ -334,6 +369,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
   const saveFlow = async () => {
     if (!name.trim()) throw Error("Name this automation first.");
     const body = {
+      internal,
       name,
       input,
       steps: steps.map((s) =>
@@ -358,6 +394,9 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
     try {
       const r = await request(`/workbench/workflows/${flow.id}/run`, {});
       setSelectedRun(r);
+      setInternal(
+        (previous) => previous || r.internal === true || flow.internal === true,
+      );
       setOutput(r.output || "");
       setFormat(
         flow.steps.at(-1)?.type === "ai"
@@ -370,6 +409,17 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
       setActive(null);
     }
   };
+  if (page === "intake")
+    return (
+      <Intake
+        onOpenApp={onOpenApp}
+        onDirtyChange={onIntakeDirty}
+        handoff={(target, draft) => {
+          setSeed(draft);
+          navigate(target);
+        }}
+      />
+    );
   if (page === "files")
     return (
       <FilesStudio
@@ -414,8 +464,12 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                 the result into something useful.
               </p>
               <div className="r-actions">
-                <Btn primary icon={Sparkles} onClick={() => navigate("ai")}>
-                  Open AI studio
+                <Btn
+                  primary
+                  icon={ClipboardList}
+                  onClick={() => navigate("intake")}
+                >
+                  Start Intake Batch
                 </Btn>
                 <Btn icon={Workflow} onClick={() => navigate("automate")}>
                   Build a workflow
@@ -492,6 +546,13 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
           </div>
           <div className="w-category-grid">
             {[
+              [
+                "intake",
+                ClipboardList,
+                "Intake Batch",
+                "Turn project files into source-backed records, a reviewed report and a finished delivery pack.",
+                "FROM FILES TO FINISHED WORK",
+              ],
               [
                 "ai",
                 Sparkles,
@@ -795,10 +856,12 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                 onClick={() =>
                   run(async () => {
                     const r = await request("/workbench/ai", {
+                      internal,
                       model,
                       instruction,
                       input,
                     });
+                    setInternal(internal || r.internal === true);
                     setOutput(r.output);
                     setFormat("markdown");
                     setNotice(
@@ -882,6 +945,13 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                           );
                           if (!chosen.length)
                             throw Error("Choose at least one field.");
+                          setInternal(
+                            (previous) =>
+                              previous ||
+                              table.fields.some(
+                                (f) => f.private && chosen.includes(f.id),
+                              ),
+                          );
                           setInput(text);
                           setOutput("");
                         })
@@ -1155,6 +1225,11 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                   Saved automations{" "}
                   <span className="w-count">{flows.length}</span>
                 </h3>
+                {internal && (
+                  <p className="w-fine">
+                    This automation stores a copy of internal intake records.
+                  </p>
+                )}
                 {!flows.length && (
                   <p>
                     Save your first recipe to run it again without rebuilding
@@ -1165,6 +1240,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                   <div className="w-flow-card" key={flow.id}>
                     <div>
                       <strong>{flow.name}</strong>
+                      {flow.internal && <small>Internal source material</small>}
                       <span
                         className={flow.enabled ? "w-badge w-green" : "w-badge"}
                       >
@@ -1183,6 +1259,7 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                     <div className="w-mini-actions">
                       <button
                         onClick={() => {
+                          setInternal(flow.internal === true);
                           setEditing(flow);
                           setName(flow.name);
                           setInput(flow.input);
@@ -1247,6 +1324,9 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                     className="w-run"
                     key={r.id}
                     onClick={() => {
+                      setInternal(
+                        (previous) => previous || r.internal === true,
+                      );
                       setSelectedRun(r);
                       setOutput(r.output || "");
                       setName(r.workflowName || r.name || "Automation result");
@@ -1411,6 +1491,12 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                       <span className="w-badge">{a.format}</span>
                     </div>
                     <h3>{a.name}</h3>
+                    {a.internal && (
+                      <p className="w-fine">
+                        <strong>Internal intake output</strong> · Review source
+                        information before exporting or sharing.
+                      </p>
+                    )}
                     <small>{date(a.createdAt)}</small>
                     <pre>
                       {a.content.slice(0, 350)}
@@ -1419,26 +1505,48 @@ export function Workbench({ page, navigate, apps, onImport, seed, setSeed }) {
                     <div className="w-mini-actions">
                       <button
                         onClick={() =>
-                          carry("tools", a.content, a.format, a.name)
+                          carry(
+                            "tools",
+                            a.content,
+                            a.format,
+                            a.name,
+                            a.internal === true,
+                          )
                         }
                       >
                         Open
                       </button>
                       <button
-                        onClick={() => carry("ai", a.content, a.format, a.name)}
+                        onClick={() =>
+                          carry(
+                            "ai",
+                            a.content,
+                            a.format,
+                            a.name,
+                            a.internal === true,
+                          )
+                        }
                       >
                         Use in AI
                       </button>
                       <button
                         onClick={() =>
-                          carry("automate", a.content, a.format, a.name)
+                          carry(
+                            "automate",
+                            a.content,
+                            a.format,
+                            a.name,
+                            a.internal === true,
+                          )
                         }
                       >
                         Automate
                       </button>
                       <button
                         onClick={() =>
-                          run(async () => onImport(a.content, a.format))
+                          run(async () =>
+                            onImport(a.content, a.format, a.internal === true),
+                          )
                         }
                       >
                         Data app
@@ -1575,6 +1683,12 @@ function OutputDelivery({ artifact, onClose }) {
   return (
     <Modal title="Deliver this output" onClose={onClose}>
       <p>
+        {artifact.internal && (
+          <strong>
+            Internal output: check private source information before
+            sharing.{" "}
+          </strong>
+        )}
         Export {artifact.name} as a file package, or propose it in your own
         GitHub repository. Your content is included in readable form. Review the
         proposed change before creating a pull request.

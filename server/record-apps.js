@@ -655,30 +655,31 @@ export function registerRecordApps(
     "/api/apps/sheets",
     route(async (req, res) => res.json(await listSheets(req.body.input))),
   );
+  const createApp = (body, by = "local") => {
+    const a = configCheck({
+      id: randomUUID(),
+      name: body.name,
+      description: body.description,
+      fields: body.fields,
+      rows: body.rows || [],
+      views: body.views || [
+        { id: "all", name: "All records", layout: "table", filters: [] },
+      ],
+      attention: body.attention || null,
+      skipped: body.skipped,
+      version: 1,
+      history: [],
+      createdAt: new Date().toISOString(),
+    });
+    checkLinks(null, a);
+    store.save("apps", a);
+    logChanges({ fields: a.fields, rows: [] }, a, by);
+    audit("app", `Created ${a.name}`);
+    return exposed(a);
+  };
   server.post(
     "/api/apps",
-    route(async (req, res) => {
-      const a = configCheck({
-        id: randomUUID(),
-        name: req.body.name,
-        description: req.body.description,
-        fields: req.body.fields,
-        rows: req.body.rows || [],
-        views: req.body.views || [
-          { id: "all", name: "All records", layout: "table", filters: [] },
-        ],
-        attention: req.body.attention || null,
-        skipped: req.body.skipped,
-        version: 1,
-        history: [],
-        createdAt: new Date().toISOString(),
-      });
-      checkLinks(null, a);
-      store.save("apps", a);
-      logChanges({ fields: a.fields, rows: [] }, a, who(req));
-      audit("app", `Created ${a.name}`);
-      res.json(exposed(a));
-    }),
+    route(async (req, res) => res.json(createApp(req.body, who(req)))),
   );
   server.get(
     "/api/apps/:id",
@@ -1003,4 +1004,5 @@ export function registerRecordApps(
       });
     }),
   );
+  return { createApp };
 }

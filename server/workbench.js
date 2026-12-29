@@ -167,6 +167,7 @@ export function registerWorkbench(server, { store, audit }) {
         ],
         stream: false,
         think: false,
+        ...(step.format ? { format: step.format } : {}),
         keep_alive: 0,
         // Refuse text that does not fit instead of silently dropping some.
         truncate: false,
@@ -195,7 +196,19 @@ export function registerWorkbench(server, { store, audit }) {
     return output;
   };
 
-  const saveArtifact = ({ name, content, format = "text", source }) => {
+  // Output made from internal material stays marked, even if a caller saving the
+  // same text forgets to say so. Edited text needs the caller's flag.
+  const recentInternal = new Set();
+  const remember = (content) => {
+    recentInternal.add(content);
+    if (recentInternal.size > 20)
+      recentInternal.delete(recentInternal.values().next().value);
+  };
+  const isInternal = (content) =>
+    recentInternal.has(content) ||
+    store.list(ARTIFACTS).some((a) => a.internal && a.content === content) ||
+    store.list(RUNS).some((r) => r.internal && r.output === content);
+  const saveArtifact = ({ name, content, format = "text", source, internal }) => {
     if (!FORMATS.includes(format))
       throw fail(`Format must be one of ${FORMATS.join(", ")}.`);
     if (store.list(ARTIFACTS).length >= LIMITS.artifacts)
@@ -206,6 +219,8 @@ export function registerWorkbench(server, { store, audit }) {
       content,
       format,
       ...(source ? { source } : {}),
+      // Built from client files: the UI should say so before any delivery.
+      ...(internal || isInternal(content) ? { internal: true } : {}),
       createdAt: stamp(),
     });
   };
@@ -236,9 +251,13 @@ export function registerWorkbench(server, { store, audit }) {
     const enabled = body.enabled === true;
     if (enabled && interval === null)
       throw fail("Choose an interval before enabling a schedule.");
+    const input = string(body.input, "Input", LIMITS.text);
     return {
       name: string(body.name, "Name", LIMITS.name).trim(),
-      input: string(body.input, "Input", LIMITS.text),
+      input,
+      ...(body.internal === true || isInternal(input)
+        ? { internal: true }
+        : {}),
       steps,
       intervalMinutes: interval,
       enabled,
@@ -262,6 +281,7 @@ export function registerWorkbench(server, { store, audit }) {
       id: randomUUID(),
       workflowId: w.id,
       workflowName: w.name,
+      ...(w.internal ? { internal: true } : {}),
       trigger,
       status: "running",
       output: "",
@@ -305,6 +325,7 @@ export function registerWorkbench(server, { store, audit }) {
           content: value,
           format,
           source: `workflow:${w.id}`,
+          internal: w.internal,
         }).id;
         result.status = "succeeded";
       } catch (e) {
@@ -429,13 +450,15 @@ export function registerWorkbench(server, { store, audit }) {
       tooLong(input, step.instruction);
       if (waiting)
         throw fail("The local model is busy. Try again when it finishes.", 409);
+      const internal = body(req).internal === true || isInternal(input);
       const controller = new AbortController();
       res.on("close", () => !res.writableFinished && controller.abort());
       const output = await inTurn(
         () => generate(step, input, controller.signal),
         controller.signal,
       );
-      res.json({ output, model: step.model });
+      if (internal) remember(output);
+      res.json({ output, model: step.model, ...(internal ? { internal } : {}) });
     }),
   );
   server.get(`${base}/artifacts`, (_req, res) =>
@@ -447,6 +470,7 @@ export function registerWorkbench(server, { store, audit }) {
       const { name, content, format, source } = body(req);
       res.json(
         saveArtifact({
+          internal: body(req).internal === true,
           name: string(name, "Name", LIMITS.name).trim(),
           content: string(content, "Content", LIMITS.text),
           format,
@@ -497,6 +521,8 @@ export function registerWorkbench(server, { store, audit }) {
         store.save(WORKFLOWS, {
           id: old.id,
           ...w,
+          // Once internal, a workflow stays internal.
+          ...(old.internal ? { internal: true } : {}),
           version: old.version + 1,
           nextRunAt: nextTime(w),
           lastRunAt: old.lastRunAt,
@@ -527,4 +553,13 @@ export function registerWorkbench(server, { store, audit }) {
     }),
   );
   server.get(`${base}/runs`, (_req, res) => res.json(store.list(RUNS)));
+  // Shared with Intake Batch, so there is only ever one inference at a time.
+  return {
+    generate: (step, input, signal) =>
+      inTurn(() => generate(step, input, signal), signal),
+    models: async (signal) => (await localModels(signal)).map((m) => m.name),
+    saveArtifact,
+    getArtifact: (id) => store.get(ARTIFACTS, id),
+    aiBytes: LIMITS.aiBytes,
+  };
 }

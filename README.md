@@ -7,6 +7,7 @@ Turn raw information into reusable work: collect and clean it, transform it with
 ## Workspaces
 
 - **Command center:** launch workspaces and see saved outputs, automations, data apps and the local-AI connection.
+- **Intake Batch:** persistent project sources → local AI extraction or exact CSV mapping → source-evidence review → working data app, report, action list and delivery ZIP.
 - **AI studio:** real local Ollama inference for briefs, actions, structured records, rewriting and build briefs. Choose source fields from data apps; private fields start excluded. Review generated text before using it.
 - **Automations:** build up to ten transform/AI steps, save recipes, run manually, inspect step outcomes, cancel active runs, and explicitly enable or pause interval schedules. Successful runs create library outputs. Schedules repeat saved input while the server runs; they do not watch folders or poll remote systems.
 - **Toolbox:** cleanup, deduplication, sorting, CSV/JSON conversion, JSON formatting/minification, email extraction, URL encoding/decoding, Unicode Base64, slugs, text statistics and line comparison.
@@ -16,6 +17,20 @@ Turn raw information into reusable work: collect and clean it, transform it with
 - **Output library:** save results, reuse them across categories, download files/ZIPs, or review repository changes and create a GitHub pull request.
 
 Example: clean CSV in Toolbox → extract structured records with AI → review them into a data app → save a reusable recipe → deliver a reviewed result. AI never automatically changes source records.
+
+## Intake Batch (0.6)
+
+1. Create a project. Add UTF-8 TXT/MD/LOG, CSV or text-based PDF files. Originals are copied into the local data directory and checked by checksum. Export names can change without altering originals.
+2. Choose a template, saved recipe or custom fields. Map CSV headers directly; documents use an installed local Ollama model. Extraction uses bounded sections and a constrained JSON response. Every accepted AI value must appear inside its verified source quote.
+3. Review values, source pages/lines, conflicting candidates, missing values and rejected proposals. Save corrections explicitly. A real quote does not establish semantic accuracy. Required blanks block finalization.
+4. Finalize once to create a linked data app, or explicitly finish without one. Replay cannot create another app. New app fields are private text, including Source file; change types and visibility deliberately in App settings. All-private apps are hidden from shared-mode editors/viewers until an administrator opens fields.
+5. Download the report, actions, editable reply, records CSV/JSON and manifest. Original sources are excluded unless selected. Save internal outputs to the library, send selected whole-record parts to AI, or send reviewed records to a manual automation. No email or external action is triggered. Internal labels are reminders, not access controls or redaction.
+
+Limits: 25 files per project, 5 MB per file, 25 MB originals total; 2,000 records per batch; 12 requested fields. PDFs: at most 100 pages and 400,000 extracted characters; parsed serially in a separate process with a 256 MB heap ceiling and 30-second time limit. These limits bound work but are not an OS-level memory sandbox. Scans need external OCR first; corrupt/encrypted PDFs and invalid encodings are refused. Up to 120 document sections per batch; larger batches are refused rather than truncated. One intake batch and one inference run at a time. CSV-only intake works without AI.
+
+Batches checkpoint completed sections, survive a restart and resume after an explicit Run again. Projects hold at most 50 batches and 30 recipes; the installation holds at most 100 projects. Project backup ZIPs include original files, recipes and batch state. Restore validates archive paths, quotas, ownership and source evidence, creates a new project, clears prior approval and requires review. Values without matching evidence become manual. Project backups exclude linked data apps and library outputs: stop Atelier and back up the **whole data directory** for a complete backup. Data is local and unencrypted at the application layer.
+
+Validation includes automated integrity/recovery/permission tests, actual small-model text and two-page PDF extraction, and a browser upload/review/correction/finalize/data-app/automation flow. The strict six-document test passed 5/6 cases with the tested local Qwen 3.5 4B variant: 16 fields proposed correctly, zero wrong proposals, nine correctly blank and three missed facts. See [the extraction results](eval/intake/RESULTS.md). Document model choice is explicit; the smallest model was not adequate on this test. This is a working local release requiring source review; it has not passed a broad document-accuracy benchmark, external usability study or commercial security review.
 
 ## Run
 
