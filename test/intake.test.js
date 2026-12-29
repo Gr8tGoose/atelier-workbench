@@ -504,7 +504,7 @@ test("AI values need a real quote; forged, reformatted and injected ones are rej
     assert.equal(fake.seen[0].format.type, "object");
     assert.deepEqual(
       fake.seen[0].format.properties.fields.properties.client.required,
-      ["value", "quote"],
+      ["value", "quote", "alternatives"],
     );
     assert.equal(fake.seen[0].truncate, false);
     b = await s.ok(
@@ -578,6 +578,81 @@ test("flattened model replies retry and never silently look like a successful ex
     assert.equal(b.records[0].values.client.origin, "missing");
     assert.ok(b.warnings.some((w) => /could not read/.test(w)));
     assert.ok(b.warnings.some((w) => /no source-backed values/.test(w)));
+  } finally {
+    await s.stop();
+    await fake.close();
+  }
+});
+
+test("two values in one section become a choice, never a silent pick", async () => {
+  const fake = await fakeOllama(4749);
+  const s = await start(4649);
+  try {
+    const p = await s.ok("/intake/projects", { name: "Same section" });
+    const text = [
+      "Client: Acme Co",
+      "Email: the order arrives June 9.",
+      "Calendar: the order arrives June 16.",
+    ].join("\n");
+    const source = (await s.upload(p.id, "dates.txt", text)).data;
+    const due = (value, quote) => ({ value, quote });
+    const run = async (reply) => {
+      let calls = 0;
+      fake.answer = () => (calls++, reply);
+      const made = await s.ok(`/intake/projects/${p.id}/batches`, {
+        name: "B",
+        sourceIds: [source.id],
+        fields,
+      });
+      await s.ok(`/intake/batches/${made.id}/run`, {});
+      return { batch: await s.settled(made.id), calls };
+    };
+    const first = due("June 9", "Email: the order arrives June 9.");
+    const second = due("June 16", "Calendar: the order arrives June 16.");
+    const good = await run({
+      fields: {
+        client: {
+          ...due("Acme Co", "Client: Acme Co"),
+          // A repeat and an empty slot are not disagreements.
+          alternatives: [due("Acme Co", "Client: Acme Co"), due("", "")],
+        },
+        due: {
+          ...first,
+          alternatives: [second, due("June 30", "It arrives June 30.")],
+        },
+      },
+    });
+    const v = good.batch.records[0].values;
+    assert.equal(v.client.value, "Acme Co");
+    assert.equal(v.client.candidates, undefined);
+    assert.equal(v.due.value, "");
+    assert.deepEqual(
+      v.due.candidates.map((c) => [c.value, c.evidence.line]),
+      [
+        ["June 9", 2],
+        ["June 16", 3],
+      ],
+    );
+    assert.deepEqual(
+      good.batch.rejected.map((r) => r.value),
+      ["June 30"],
+    );
+    assert.ok(good.batch.warnings.some((w) => /more than one value/.test(w)));
+
+    for (const alternatives of [
+      null,
+      second,
+      ["June 16"],
+      [{ value: 16, quote: "" }],
+      [{ ...second, note: "x" }],
+      [second, second, second, second],
+    ]) {
+      const bad = await run({ fields: { due: { ...first, alternatives } } });
+      assert.equal(bad.calls, 2, JSON.stringify(alternatives));
+      assert.equal(bad.batch.records[0].values.due.value, "");
+      assert.equal(bad.batch.records[0].values.due.candidates, undefined);
+      assert.ok(bad.batch.warnings.some((w) => /could not read/.test(w)));
+    }
   } finally {
     await s.stop();
     await fake.close();
