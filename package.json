@@ -10,7 +10,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build && vite build --config vite.export.config.js",
     "start": "node server/index.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/*.test.js eval/intake/*.test.mjs",
     "check": "npm run build && npm test"
   },
   "dependencies": {

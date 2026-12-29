@@ -14,8 +14,9 @@ every case was right; 1 means something was not; 2 means the run did not start.
 - **missed**: a stated value or disagreement was left blank.
 - **blank**: correctly left empty.
 
-`same-section` cannot pass with the current reply format, which holds one value
-per field per section. It is there to show that limit.
+`same-section` tests whether alternatives in a single section survive as
+source-backed candidates. See [the measured results](RESULTS.md), including the
+failed case and earlier model limitations.
 
 A small set like this finds failures. It does not measure accuracy, and once it
 has been used to tune a prompt it is no longer held out.

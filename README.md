@@ -30,7 +30,7 @@ Limits: 25 files per project, 5 MB per file, 25 MB originals total; 2,000 record
 
 Batches checkpoint completed sections, survive a restart and resume after an explicit Run again. Projects hold at most 50 batches and 30 recipes; the installation holds at most 100 projects. Project backup ZIPs include original files, recipes and batch state. Restore validates archive paths, quotas, ownership and source evidence, creates a new project, clears prior approval and requires review. Values without matching evidence become manual. Project backups exclude linked data apps and library outputs: stop Atelier and back up the **whole data directory** for a complete backup. Data is local and unencrypted at the application layer.
 
-Validation includes automated integrity/recovery/permission tests, actual small-model text and two-page PDF extraction, and a browser upload/review/correction/finalize/data-app/automation flow. This is a working local release; it has not passed a broad document-accuracy benchmark, external usability study or commercial security review.
+Validation includes automated integrity/recovery/permission tests, actual small-model text and two-page PDF extraction, and a browser upload/review/correction/finalize/data-app/automation flow. The strict six-document test passed 5/6 cases with the tested local Qwen 3.5 4B variant: 16 fields proposed correctly, zero wrong proposals, nine correctly blank and three missed facts. See [the extraction results](eval/intake/RESULTS.md). Document model choice is explicit; the smallest model was not adequate on this test. This is a working local release requiring source review; it has not passed a broad document-accuracy benchmark, external usability study or commercial security review.
 
 ## Run
 

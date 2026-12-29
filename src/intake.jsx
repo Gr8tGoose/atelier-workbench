@@ -258,7 +258,8 @@ export function Intake({ onOpenApp, handoff, onDirtyChange }) {
       request("/intake/limits").then(setLimits),
       request("/workbench/status").then((s) => {
         setStatus(s);
-        setModel(s.ollama?.defaultModel || s.ollama?.models?.[0] || "");
+        // Model choice is explicit: the smallest model is not necessarily
+        // accurate enough for document extraction. CSV needs no model.
       }),
     ])
       .catch((e) => setError(e.message))
@@ -1090,10 +1091,11 @@ export function Intake({ onOpenApp, handoff, onDirtyChange }) {
                       </select>
                     </Field>
                     <p className="w-fine">
-                      CSV columns are mapped directly. Text and PDF extraction
-                      uses your local model in bounded sections, with evidence
-                      checks. Review every result; quoted evidence does not
-                      guarantee correct interpretation.
+                      CSV columns are mapped directly. Choose an installed model
+                      for documents; smaller models may misassign names or miss
+                      facts. Extraction uses bounded sections and evidence
+                      checks. Review every value and blank against the source.
+                      Quoted evidence does not guarantee correct interpretation.
                     </p>
                     {hasAI && !status?.ollama?.available && (
                       <div className="w-alert">
