@@ -387,6 +387,7 @@ export function registerIntake(server, { store, dataDir, audit, ai, createApp })
   function verify(b, entry, section, reply) {
     const fields = reply?.fields;
     if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error("Bad reply.");
+    if (Object.keys(fields).some(key => !b.fields.some(f => f.id === key))) throw new Error("Bad reply.");
     for (const f of b.fields) {
       if (Object.hasOwn(fields, f.id) && (!fields[f.id] || typeof fields[f.id] !== "object" || Array.isArray(fields[f.id]))) throw new Error("Bad reply.");
     }

@@ -842,10 +842,12 @@ export function Workbench({
                 onClick={() =>
                   run(async () => {
                     const r = await request("/workbench/ai", {
+                      internal,
                       model,
                       instruction,
                       input,
                     });
+                    setInternal(internal || r.internal === true);
                     setOutput(r.output);
                     setFormat("markdown");
                     setNotice(

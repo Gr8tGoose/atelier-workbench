@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -386,9 +386,11 @@ export function Intake({ onOpenApp, handoff, onDirtyChange }) {
     ),
     warnings = batch?.warnings || [],
     rejected = batch?.rejected || [];
+  const reviewedJSON = useMemo(() => valuesJSON(batch), [batch]);
+  const {rows, aiParts} = useMemo(() => {
   const aiParts = [];
   let partRows = [], first = 1;
-  const rows = JSON.parse(valuesJSON(batch));
+  const rows = JSON.parse(reviewedJSON);
   for (const row of rows) {
     if (partRows.length && new TextEncoder().encode(JSON.stringify([...partRows, row], null, 2)).length > 5000) {
       aiParts.push({content: JSON.stringify(partRows, null, 2), first, last: first + partRows.length - 1});
@@ -397,6 +399,8 @@ export function Intake({ onOpenApp, handoff, onDirtyChange }) {
     partRows.push(row);
   }
   if (partRows.length) aiParts.push({content: JSON.stringify(partRows, null, 2), first, last: first + partRows.length - 1});
+  return {rows, aiParts};
+  }, [reviewedJSON]);
   const aiSelection = aiParts[Math.min(aiPart, Math.max(0, aiParts.length - 1))];
   const aiOversized = aiSelection && new TextEncoder().encode(aiSelection.content).length > 5000;
   const finalize = async () => {
@@ -1515,10 +1519,10 @@ export function Intake({ onOpenApp, handoff, onDirtyChange }) {
                     </Btn>
                     <Btn
                       icon={Workflow}
-                      disabled={valuesJSON(batch).length > 200000}
+                      disabled={reviewedJSON.length > 200000}
                       onClick={() =>
                         handoff("automate", {
-                          content: valuesJSON(batch),
+                          content: reviewedJSON,
                           format: "json",
                           name: batch.name + " reviewed records",
                           intakeBatch: true,
@@ -1540,7 +1544,7 @@ export function Intake({ onOpenApp, handoff, onDirtyChange }) {
               </div>
               <div className="w-panel">
                 <h3>Reviewed records</h3>
-                <pre className="ib-record-json">{valuesJSON(batch)}</pre>
+                <pre className="ib-record-json">{reviewedJSON}</pre>
                 <div className="r-actions">
                   <Btn
                     icon={Download}
@@ -1793,6 +1797,7 @@ function SourcePanel({
               </p>
             </>
           )}
+          {source.problem && <p className="w-alert">{source.problem}</p>}
           <div className="w-filter">
             <Search size={15} />
             <input
