@@ -1586,10 +1586,14 @@ function OutputDelivery({ artifact, onClose }) {
           onClick={() =>
             run(async () => {
               const id = await prepare();
-              const a = document.createElement("a");
-              a.href = "/api/projects/" + id + "/zip";
-              a.download = "atelier-output.zip";
-              a.click();
+              const response = await fetch("/api/projects/" + id + "/zip");
+              if (!response.ok)
+                throw Error("The output ZIP could not be downloaded.");
+              download(
+                "atelier-output.zip",
+                await response.blob(),
+                "application/zip",
+              );
             })
           }
         >
