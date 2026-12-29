@@ -132,7 +132,7 @@ function initialTemplate(t) {
 const guides = [
   [
     "From spreadsheet to app",
-    "Import a CSV exported from Excel or Google Sheets, or a JSON array of records. Review the detected field types and sample rows. IDs with leading zeros stay text. Dates use YYYY-MM-DD. Resolve invalid values before creating the app. Exact duplicate removal is optional. Your file is processed on this computer.",
+    "Import a CSV exported from Excel or Google Sheets, or a JSON array of records. Review the detected field types and sample rows. IDs with leading zeros stay text. Dates use YYYY-MM-DD or US M/D/YYYY. Resolve invalid values before creating the app. Exact duplicate removal is optional. Your file is processed on this computer.",
   ],
   [
     "Run your daily work",
@@ -148,7 +148,7 @@ const guides = [
   ],
   [
     "Know what needs attention",
-    "In App settings, configure a number below a threshold (stock below 5, for example), or an overdue date. For dates, choose completion statuses to exclude. The counter and dashboard use the same rule. Dates are compared with today in UTC.",
+    "In App settings, configure a number below a threshold (stock below 5, for example), or an overdue date. For dates, choose completion statuses to exclude. The counter and dashboard use the same rule. Dates are compared with today on this computer.",
   ],
   [
     "Undo changes and keep backups",
@@ -272,7 +272,7 @@ export default function Product() {
           <strong>Your data. Your app.</strong>
           <p>Build and run on your computer. Choose what you share.</p>
           <span>
-            <i className="r-dot" /> LOCAL WORKSPACE · 0.2
+            <i className="r-dot" /> LOCAL WORKSPACE · 0.3
           </span>
         </div>
       </aside>
@@ -777,7 +777,7 @@ function CreateApp({ preset, onClose, onDone }) {
           </div>
           <p>
             Check inferred types before creating. Number fields reject text;
-            dates use YYYY-MM-DD. Choose fields for a status board or use text
+            dates use YYYY-MM-DD or M/D/YYYY. Choose fields for a status board or use text
             for unrestricted values.
           </p>
           <div className="r-field-config">

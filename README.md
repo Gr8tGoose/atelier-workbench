@@ -43,7 +43,7 @@ GitHub delivery requires GitHub CLI (`gh auth login`) on the host. Credentials s
 ## Limits
 
 - Single-user local workspace; 5,000 records, 24 fields, and 20 saved views per app.
-- CSV or JSON imports below 5 MB. JSON must be a flat array of objects. Dates use valid `YYYY-MM-DD` values. Date attention rules compare against today's date in UTC.
+- CSV or JSON imports below 5 MB. JSON must be a flat array of objects. Dates may be `YYYY-MM-DD` or US `M/D/YYYY`; they are stored as `YYYY-MM-DD`. Date attention rules compare against today's local date.
 - Choice fields support up to 50 choices. A board shows up to 200 matching cards; table pagination shows 50 at a time. Dashboard breakdowns show the top 20 groups. Search, filters, and totals operate on all records.
 - Spreadsheet imports are explicit, reviewed updates, not continuous Excel/Google Sheets synchronization.
 - No shared accounts, access controls, cross-user database, live collaboration, or hosted authentication.
@@ -66,6 +66,6 @@ npm audit --audit-level high
 - `src/records-ui.jsx`: the shared working app interface, used in both the workspace and exports.
 - `src/export-entry.jsx`: independent browser persistence and recovery.
 
-The earlier general workbench's project/workflow API and stored data are retained for compatibility. Its disconnected tool dashboard has been replaced with the focused spreadsheet-to-app workflow.
+The earlier general workbench API has been removed. Its stored data is left untouched in the database.
 
 MIT licensed. See LICENSE.

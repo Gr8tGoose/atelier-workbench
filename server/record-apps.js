@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { parse } from "csv-parse/sync";
 import {
   validateFields,
@@ -13,6 +14,11 @@ import {
 } from "../shared/records.js";
 import { safeFiles } from "./github.js";
 
+const pack = (state) =>
+  gzipSync(JSON.stringify(state), { level: 1 }).toString("base64");
+// Checkpoints written by earlier versions hold an uncompressed `state`.
+const unpack = (h) =>
+  h.state || JSON.parse(gunzipSync(Buffer.from(h.packed, "base64")));
 export function parseRecords(input, format = "csv") {
   if (typeof input !== "string" || input.length > 5_000_000)
     throw new Error("Import a CSV or JSON file below 5 MB.");
@@ -32,7 +38,11 @@ export function parseRecords(input, format = "csv") {
     )
       throw new Error("CSV headers must be nonempty and unique.");
     records = matrix.map((row) =>
-      Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])),
+      Object.fromEntries(names.map((name, i) => [
+        name,
+        // Undo the formula guard that csvText adds, so exports round-trip.
+        (row[i] ?? "").replace(/^'(?='*[=+@\-])/, ""),
+      ]),),
     );
   }
   if (
@@ -52,6 +62,17 @@ export function parseRecords(input, format = "csv") {
     throw new Error(
       "Nested objects are not supported. Flatten JSON records before importing.",
     );
+  if (
+    format === "json" &&
+    records.some((r) =>
+      Object.values(r).some(
+        (v) => Number.isInteger(v) && !Number.isSafeInteger(v),
+      ),
+    )
+  )
+    throw new Error(
+      "A number is too long to read exactly. Put long IDs in quotes in the JSON file.",
+    );
   records = records.map((record) => {
     const entries = Object.entries(record).map(([name, value]) => [
       name.trim(),
@@ -67,14 +88,19 @@ export function parseRecords(input, format = "csv") {
   const fields = validateFields(inferFields(records));
   const rows = records.map((r) => ({
     id: randomUUID(),
-    values: Object.fromEntries(fields.map((f) => [f.id, r[f.label] ?? ""])),
+    // A key missing from a JSON record stays missing, so merges keep the old value.
+    values: Object.fromEntries(
+      fields
+        .filter((f) => Object.hasOwn(r, f.label))
+        .map((f) => [f.id, r[f.label] ?? ""]),
+    ),
   }));
   return {
     fields,
     rows,
     recordCount: rows.length,
     emptyCells: rows.reduce(
-      (n, r) => n + Object.values(r.values).filter(blank).length,
+      (n, r) => n + fields.filter((f) => blank(r.values[f.id])).length,
       0,
     ),
   };
@@ -131,7 +157,9 @@ export function planMerge(app, incoming, keyField) {
         ...(existing?.values ||
           Object.fromEntries(app.fields.map((f) => [f.id, ""]))),
         ...Object.fromEntries(
-          mapFields.map((f) => [f.target, incomingRow.values[f.source]]),
+          mapFields
+            .filter((f) => Object.hasOwn(incomingRow.values, f.source))
+            .map((f) => [f.target, incomingRow.values[f.source]]),
         ),
       },
     };
@@ -275,7 +303,7 @@ export function registerRecordApps(
   };
   const exposed = (a) => ({
     ...a,
-    history: (a.history || []).map(({ state, ...h }) => h),
+    history: (a.history || []).map(({ state, packed, ...h }) => h),
   });
   const version = (a, expected) => {
     if (a.version !== expected) {
@@ -294,16 +322,18 @@ export function registerRecordApps(
         label,
         at: new Date().toISOString(),
         count: before.rows.length,
-        state: {
+        packed: pack({
           name: before.name,
           description: before.description,
           fields: before.fields,
           rows: before.rows,
           views: before.views,
           attention: before.attention,
-        },
+        }),
       },
-      ...(before.history || []),
+      ...(before.history || []).map(({ state, ...h }) =>
+        state ? { ...h, packed: pack(state) } : h,
+      ),
     ].slice(0, 20);
     next.version = before.version + 1;
     store.save("apps", next);
@@ -383,7 +413,7 @@ export function registerRecordApps(
       version(a, req.body.version);
       const h = a.history.find((h) => h.id === req.body.checkpoint);
       if (!h) throw new Error("Checkpoint unavailable.");
-      res.json(save(a, { ...a, ...h.state }, `Restored ${h.label}`));
+      res.json(save(a, { ...a, ...unpack(h) }, `Restored ${h.label}`));
     }),
   );
   server.post(
@@ -409,7 +439,13 @@ export function registerRecordApps(
       res.json({
         ...plan,
         rows: undefined,
-        changes: plan.changes.slice(0, 50),
+        cleared: plan.changes.reduce(
+          (n, c) =>
+            n +
+            c.differences.filter((d) => !blank(d.before) && blank(d.after))
+              .length,
+          0,
+        ),
         totalChanges: plan.changes.length,
         planId: id,
       });
@@ -471,7 +507,8 @@ export function registerRecordApps(
       if (!Array.isArray(req.body.fields))
         throw new Error("Choose export fields.");
       const snapshot = publicSnapshot(a, req.body.fields);
-      snapshot.id = randomUUID();
+      snapshot.id = a.id;
+      snapshot.publishedAt = new Date().toISOString();
       if (req.body.rowIds !== undefined) {
         if (
           !Array.isArray(req.body.rowIds) ||
@@ -527,6 +564,12 @@ export function registerRecordApps(
         source: "record-app",
         appId: a.id,
       });
+      for (const old of store
+        .list("projects")
+        .filter((p) => p.source === "record-app" && p.appId === a.id)
+        .sort((x, y) => y.createdAt.localeCompare(x.createdAt))
+        .slice(3))
+        store.remove("projects", old.id);
       audit("app", `Exported app snapshot · ${a.name}`);
       res.json({
         projectId: project.id,

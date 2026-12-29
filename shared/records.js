@@ -10,6 +10,37 @@ export const FIELD_TYPES = [
 export const blank = (value) =>
   value === "" || value === null || value === undefined;
 export const labelOf = (field) => field.label || field.id;
+
+// "$65,000" -> "65000". Returns null when the text is not a number.
+export function plainNumber(text) {
+  const m = /^(-?)\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)$/.exec(text);
+  return m ? m[1] + m[2].replaceAll(",", "") : null;
+}
+// Long account or ID numbers cannot be held exactly as a JavaScript number.
+export function losesPrecision(text) {
+  const digits = text.replace(/^-/, "").replace(".", "").replace(/^0+/, "");
+  if (text.includes(".")) return digits.replace(/0+$/, "").length > 15;
+  return !Number.isSafeInteger(Number(text));
+}
+// Accepts YYYY-MM-DD and US M/D/YYYY (two-digit years pivot at 30, as Excel does).
+export function isoDate(text) {
+  let iso = text;
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(text);
+  if (us) {
+    const [, m, d, y] = us;
+    const year = y.length === 4 ? y : (Number(y) < 30 ? "20" : "19") + y;
+    iso = `${year}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  }
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) &&
+    Number.isFinite(Date.parse(iso)) &&
+    new Date(iso).toISOString().slice(0, 10) === iso
+    ? iso
+    : null;
+}
+export function localToday(now = new Date()) {
+  const two = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
 export function coerce(value, field) {
   if (blank(value)) {
     if (field.required) throw new Error(`${field.label} is required.`);
@@ -23,17 +54,20 @@ export function coerce(value, field) {
   if (text.length > 10000)
     throw new Error(`${field.label} exceeds 10,000 characters.`);
   if (field.type === "number") {
-    const n = Number(text);
+    const plain = plainNumber(text) ?? text;
+    const n = Number(plain);
     if (!Number.isFinite(n)) throw new Error(`${field.label} needs a number.`);
+    if (typeof value === "string" && losesPrecision(plain))
+      throw new Error(
+        `${field.label} has too many digits to store as a number. Use a text field.`,
+      );
     return n;
   }
   if (field.type === "date") {
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(text) ||
-      !Number.isFinite(Date.parse(text)) ||
-      new Date(text).toISOString().slice(0, 10) !== text
-    )
-      throw new Error(`${field.label} needs a valid YYYY-MM-DD date.`);
+    const iso = isoDate(text);
+    if (!iso)
+      throw new Error(`${field.label} needs a valid date (YYYY-MM-DD or M/D/YYYY).`);
+    return iso;
   }
   if (field.type === "boolean") {
     if (value === true || /^(true|yes|1)$/i.test(text)) return true;
@@ -140,21 +174,13 @@ export function inferFields(records) {
       type = "boolean";
     else if (
       values.length &&
-      values.every(
-        (v) =>
-          /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(v) && Number.isFinite(Number(v)),
-      )
+      values.every((v) => {
+        const n = plainNumber(v);
+        return n !== null && !/^-?0\d/.test(n) && !losesPrecision(n);
+      })
     )
       type = "number";
-    else if (
-      values.length &&
-      values.every(
-        (v) =>
-          /^\d{4}-\d{2}-\d{2}$/.test(v) &&
-          Number.isFinite(Date.parse(v)) &&
-          new Date(v).toISOString().slice(0, 10) === v,
-      )
-    )
+    else if (values.length && values.every((v) => isoDate(v)))
       type = "date";
     else if (
       /status|stage|priority|category/i.test(label) &&
@@ -220,7 +246,7 @@ export function matchingRows(app, view = {}, search = "") {
 export function needsAttention(
   app,
   row,
-  today = new Date().toISOString().slice(0, 10),
+  today = localToday(),
 ) {
   const rule = app.attention;
   if (!rule?.field || blank(row.values[rule.field])) return false;
@@ -236,7 +262,7 @@ export function needsAttention(
 export function csvText(app, rows = app.rows, fields = app.fields) {
   const quote = (v) => {
     let s = String(v ?? "");
-    if (typeof v !== "number" && /^[=+@\-\t\r]/.test(s)) s = "'" + s;
+    if (typeof v !== "number" && /^'*[=+@\-\t\r]/.test(s)) s = "'" + s;
     return '"' + s.replaceAll('"', '""') + '"';
   };
   return [

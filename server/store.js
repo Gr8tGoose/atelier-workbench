@@ -5,7 +5,7 @@ export function openStore(dir) {
   mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(`${dir}/workspace.sqlite`);
   db.exec(
-    `PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));`,
+    `PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=8388608; CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(kind,id));`,
   );
   return {
     db,

@@ -1633,7 +1633,8 @@ function Merge({ app, onClose, onDone }) {
     [key, setKey] = useState(app.fields[0].id),
     [plan, setPlan] = useState(null),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [showAll, setShowAll] = useState(false);
   const run = async (fn) => {
     setBusy(true);
     setError("");
@@ -1751,7 +1752,7 @@ function Merge({ app, onClose, onDone }) {
             </b>
           </div>
           <div className="r-change-list">
-            {plan.changes.map((c, i) => (
+            {plan.changes.slice(0, showAll ? undefined : 50).map((c, i) => (
               <div key={i}>
                 <strong>
                   {c.key} <span className="r-chip">{c.kind}</span>
@@ -1768,10 +1769,19 @@ function Merge({ app, onClose, onDone }) {
             ))}
           </div>
           <p>
-            Showing {Math.min(50, plan.totalChanges)} of {plan.totalChanges}{" "}
-            changed records. Nothing is deleted. A checkpoint is saved before
+            Showing{" "}
+            {showAll ? plan.totalChanges : Math.min(50, plan.totalChanges)} of{" "}
+            {plan.totalChanges} changed records. Nothing is deleted. A checkpoint is saved before
             applying.
           </p>
+          {plan.totalChanges > 50 && !showAll && (
+            <Btn onClick={() => setShowAll(true)}>Show all changes</Btn>
+          )}
+          {plan.cleared > 0 && (
+            <p className="r-error-text" role="alert">
+              This update will erase {plan.cleared} existing values.
+            </p>
+          )}
           <Btn
             primary
             disabled={busy || !plan.totalChanges}
