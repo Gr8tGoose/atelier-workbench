@@ -13,6 +13,7 @@ import {
 } from "./github.js";
 import { registerRecordApps } from "./record-apps.js";
 import { sharedAuth } from "./auth.js";
+import { registerWorkbench } from "./workbench.js";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const store = openStore(
   process.env.ATELIER_DATA_DIR || path.join(root, "data"),
@@ -150,6 +151,7 @@ app.post(
   }),
 );
 registerRecordApps(app, {store,root,createProject,audit});
+registerWorkbench(app, { store, audit });
 if (existsSync(path.join(root, "dist"))) {
   app.use(express.static(path.join(root, "dist")));
   app.get("/{*path}", (_req, res) =>
