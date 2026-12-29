@@ -1711,3 +1711,163 @@ body {
     font-size: 9px;
   }
 }
+/* Shared data tools use the same graphite surfaces and signal colors. */
+.r-shell .r-data-panel,
+.r-shell .r-viewbar,
+.r-shell .r-table-scroll,
+.r-shell .r-pagination,
+.r-shell .r-board-wrap,
+.r-shell .r-dashboard,
+.r-shell .r-cal-wrap {
+  background: #141c28;
+  border-color: #2e3e54;
+}
+.r-shell .r-data-panel {
+  border: 1px solid #344359;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.r-shell .r-table,
+.r-shell .r-table tbody,
+.r-shell .r-table tr {
+  background: #131d2a;
+}
+.r-shell .r-table th {
+  background: #1c2a3e;
+  color: #9db7d6;
+  border-color: #34485f;
+}
+.r-shell .r-table td {
+  color: #cedcee;
+  border-color: #2a3b53;
+}
+.r-shell .r-table tbody tr:hover,
+.r-shell .r-table tbody tr:hover td {
+  background: #1c3041;
+}
+.r-shell .r-table tbody tr.selected,
+.r-shell .r-table tbody tr.selected td {
+  background: #183c3a;
+}
+.r-shell .r-record-name,
+.r-shell .r-table td a {
+  color: #e0f0ff;
+}
+.r-shell .r-edit-link,
+.r-shell .r-back,
+.r-shell .r-context {
+  color: #8fa9c7;
+}
+.r-shell .r-chip {
+  background: #17413d;
+  color: #78efdc;
+  border: 1px solid #2d655d;
+}
+.r-shell .r-chip[data-color="1"] {
+  background: #49331d;
+  color: #ffca75;
+  border-color: #77552c;
+}
+.r-shell .r-chip[data-color="2"] {
+  background: #432534;
+  color: #ffa9c4;
+  border-color: #71445a;
+}
+.r-shell .r-chip[data-color="3"] {
+  background: #203f2d;
+  color: #8decb0;
+  border-color: #39674b;
+}
+.r-shell .r-chip[data-color="4"] {
+  background: #213855;
+  color: #9fc8ff;
+  border-color: #3e5b80;
+}
+.r-shell .r-layouts {
+  background: #111d2b;
+  border-color: #32435d;
+}
+.r-shell .r-layouts button {
+  color: #7f9abc;
+}
+.r-shell .r-layouts button.active {
+  background: #1d4843;
+  color: #83efdf;
+  box-shadow: none;
+}
+.r-shell .r-pagination > span {
+  color: #829cbc;
+}
+.r-shell .r-board-card {
+  background: #172538;
+  border-color: #344a68;
+  color: #d6e8ff;
+}
+.r-shell .r-board-card small {
+  color: #86a2c3;
+}
+.r-shell .r-metrics > div {
+  background: #17283a;
+  border-color: #344b67;
+}
+.r-shell .r-metrics strong {
+  font-family: inherit;
+  color: #7feee1;
+}
+.r-shell .r-metrics span,
+.r-shell .r-metrics small {
+  color: #93b0d0;
+}
+.r-shell .r-chart {
+  border-color: #354962;
+}
+.r-shell .r-bar {
+  color: #b6cbe3;
+}
+.r-shell .r-bar > div {
+  background: #1d344a;
+}
+.r-shell .r-bar i {
+  background: #39dfd0;
+}
+.r-shell .r-field > span,
+.r-overlay .r-field > span {
+  color: #9eb6d1;
+}
+.r-shell .r-field > small,
+.r-overlay .r-field > small {
+  color: #7c97b8;
+}
+.r-overlay .r-modal > header h2 {
+  color: #eef5ff;
+  font-family: inherit;
+}
+.r-overlay .r-modal > header .r-kicker {
+  color: #39dfd0;
+}
+.r-shell .r-tabs button.active,
+.r-shell .r-tabs button[aria-selected="true"] {
+  color: #39dfd0;
+}
+.r-shell .r-tabs button:not(.active) {
+  color: #9ab1cd;
+}
+.r-shell .r-view-options,
+.r-shell .r-bulk,
+.r-shell .r-view-save,
+.r-shell .r-filter-stack {
+  background: #172536;
+  border-color: #344c69;
+  color: #9ebbd9;
+}
+.r-shell .r-cal-grid > div {
+  background: #111d2b;
+}
+.r-shell .r-cal-grid small {
+  color: #9bb5d4;
+}
+.r-shell .r-cal-grid button {
+  background: #193b3a;
+  color: #93eadf;
+  border-color: #315a57;
+}

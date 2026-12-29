@@ -153,7 +153,12 @@ export async function previewDelivery(files, repository) {
       status: "removed",
       diff: "Left over from an earlier export. It will be deleted.",
     });
-  return { baseSha: ref.object.sha, changes };
+  return {
+    repository: repo.full_name || repository,
+    visibility: repo.private ? "private" : "public",
+    baseSha: ref.object.sha,
+    changes,
+  };
 }
 export async function publishProject({
   files,

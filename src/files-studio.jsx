@@ -10,7 +10,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Btn, Field, download } from "./records-ui.jsx";
-import { planFiles } from "../shared/file-plan.js";
+import { planFiles, decodeTextFile } from "../shared/file-plan.js";
 
 export function FilesStudio({ handoff }) {
   const [files, setFiles] = useState([]),
@@ -57,7 +57,9 @@ export function FilesStudio({ handoff }) {
       throw Error("Use up to 200 KB when combining text for the workbench.");
     const texts = [];
     for (let i = 0; i < files.length; i++)
-      texts.push(`# ${plan[i].name}\n\n${await files[i].text()}`);
+      texts.push(
+        `# ${plan[i].name}\n\n${decodeTextFile(await files[i].arrayBuffer(), files[i].name)}`,
+      );
     const content = texts.join("\n\n---\n\n");
     if (content.length > 200000)
       throw Error("The combined result is too large. Choose fewer files.");

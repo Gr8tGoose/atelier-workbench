@@ -1598,6 +1598,7 @@ function OutputDelivery({ artifact, onClose }) {
       </div>
       <Field label="GitHub repository">
         <input
+          disabled={busy}
           value={repo}
           onChange={(e) => {
             setRepo(e.target.value);
@@ -1612,11 +1613,12 @@ function OutputDelivery({ artifact, onClose }) {
         onClick={() =>
           run(async () => {
             const id = await prepare();
-            setPreview(
-              await request("/projects/" + id + "/github-preview", {
-                repository: repo,
-              }),
+            const destination = repo.trim();
+            const checked = await request(
+              "/projects/" + id + "/github-preview",
+              { repository: destination },
             );
+            setPreview({ ...checked, repository: destination });
           })
         }
       >
@@ -1624,6 +1626,17 @@ function OutputDelivery({ artifact, onClose }) {
       </Btn>
       {preview && (
         <>
+          <div
+            className={
+              preview.visibility === "public" ? "w-alert" : "w-alert w-success"
+            }
+          >
+            Destination: {preview.repository} ·{" "}
+            {preview.visibility || "visibility unknown"}.{" "}
+            {preview.visibility === "public"
+              ? "Creating this pull request makes the output public immediately, before merge."
+              : "Review the output and destination before creating the pull request."}
+          </div>
           <pre className="w-delivery-preview">
             {JSON.stringify(preview, null, 2)}
           </pre>
@@ -1640,7 +1653,7 @@ function OutputDelivery({ artifact, onClose }) {
                 const id = await prepare();
                 setResult(
                   await request("/projects/" + id + "/github", {
-                    repository: repo,
+                    repository: preview.repository,
                     baseSha: preview.baseSha,
                     confirm: true,
                   }),

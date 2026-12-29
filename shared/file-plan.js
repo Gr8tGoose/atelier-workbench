@@ -24,11 +24,31 @@ export function planFiles(files, options = {}) {
       throw Error(
         "Names must be below 180 characters, with no paths, control characters, colons or trailing dots/spaces.",
       );
-    if (seen.has(name.toLowerCase()))
+    if (
+      new TextEncoder().encode(name).length > 240 ||
+      /[<>"|?*]/.test(name) ||
+      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)
+    )
+      throw Error(
+        `The output name “${name}” is not portable. Shorten it or change the naming rule.`,
+      );
+    const normalized = name.normalize("NFC").toLowerCase();
+    if (seen.has(normalized))
       throw Error(
         `The output name “${name}” is repeated. Add numbering or change the naming rule.`,
       );
-    seen.add(name.toLowerCase());
+    seen.add(normalized);
     return { original: file.name, name, size: file.size };
   });
+}
+export function decodeTextFile(buffer, name) {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    if (text.includes("\0")) throw Error();
+    return text;
+  } catch {
+    throw Error(
+      `“${name}” is not a UTF-8 text file. Convert its encoding before combining it.`,
+    );
+  }
 }
