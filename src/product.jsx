@@ -30,6 +30,8 @@ import {
   blank,
 } from "../shared/records.js";
 import { Login, toBase64 } from "./extras.jsx";
+import { Workbench, sections } from './workbench.jsx';
+import './workbench.css';
 
 const templates = [
   {
@@ -180,6 +182,10 @@ function initialTemplate(t) {
   };
 }
 const guides = [
+  ['The connected workbench','Start in Command center. Use Toolbox to clean or convert source material, AI studio to summarize or structure it, and Automations to repeat those steps. Save useful results in the Output library. Every output can be sent to AI, used as workflow input, downloaded, or reviewed as a new data app. Categories share your work rather than keeping separate copies of each task.'],
+  ['Use local AI','Start Ollama on this computer and install a small model. AI studio lists installed local models only. Choose a task, inspect the source, then run. Models unload after each task and one inference runs at a time. AI results are editable and never automatically change records. To use data-app records, choose the app and fields, load them, and review before running. Private fields are initially excluded. Local AI needs the local Ollama service; there are no fake or demo answers.'],
+  ['Build and schedule automations','Give your recipe a name and source input. Add up to ten transform or local-AI steps. Each step uses the previous result. Save & run executes the recipe and records the outcome. Successful output is saved in the library. Choose an interval, save, then explicitly enable its schedule from Saved automations. Schedules repeat the saved input while Atelier is running; missed runs are skipped. Three consecutive scheduled failures pause the recipe. Pause stops future scheduling; cancel stops a current run. Editing a saved recipe pauses scheduling until you enable it again.'],
+  ['Inspect a website and create a brief','Website inspector reads public HTML and shows titles, headings, links, forms, inline colors and text. It does not execute JavaScript, inspect private networks, fetch external styles, or discover backend behavior. Send the report to AI to create an original build brief. Use sites you are authorized to inspect. No output is executed as code.'],
   [
     "From spreadsheet to app",
     "Import a CSV exported from Excel or Google Sheets, or a JSON array of records. Review the detected field types and sample rows. IDs with leading zeros stay text. Dates use YYYY-MM-DD or US M/D/YYYY. Resolve invalid values before creating the app. Exact duplicate removal is optional. Your file is processed on this computer.",
@@ -210,7 +216,7 @@ const guides = [
   ],
   [
     "Understand the limits before sharing",
-    "Your main workspace is a single-user app running on this computer, limited to 5,000 records and 24 fields per app. Exported apps store changes in each visitor’s browser; they do not sync with the original app or with other visitors. Exported files contain the included data in readable form. This release has no shared user accounts, permission system, or multi-user database. Download backups before clearing browser data.",
+    "Data apps support up to 5,000 records and 24 fields. Exported data apps are independent browser copies, without live synchronization. Included fields are readable in exported files. Shared mode has basic roles, but AI, automations and inspection are admin-only; it has not had a comprehensive security review. Old exports and backups may still contain private data. This is a local workbench, not yet a commercial multi-tenant service.",
   ],
 ];
 export default function Product() {
@@ -233,7 +239,7 @@ export default function Product() {
 function Studio({ session }) {
   const role = session.shared ? session.user.role : "admin",
     admin = role === "admin";
-  const [page, setPage] = useState("apps"),
+  const [page, setPage] = useState(()=>location.hash.startsWith('#app/')?'apps':sections.some(s=>'#'+s[0]===location.hash)?location.hash.slice(1):admin?'home':'apps'),
     [apps, setApps] = useState([]),
     [app, setApp] = useState(null),
     [create, setCreate] = useState(false),
@@ -243,6 +249,9 @@ function Studio({ session }) {
     [search, setSearch] = useState(""),
     [loading, setLoading] = useState(true),
     [restore, setRestore] = useState(false);
+  const [seed,setSeed]=useState(null),[importSeed,setImportSeed]=useState(null);
+  const navigate=(next)=>{setPage(next);setApp(null);setError('');if(next==='apps')refresh();};
+  const importOutput=(content,format)=>{if(content.length>200000)throw Error('Use an output below 200,000 characters.');let next=format;if(!['json','csv'].includes(next)){try{const parsed=JSON.parse(content);if(!Array.isArray(parsed))throw Error();next='json';}catch{throw Error('Create a JSON array of flat records or a CSV first. Use AI to structure text into records, then review it.');}}if(next==='json'&&!Array.isArray(JSON.parse(content)))throw Error('Data apps need a JSON array of flat records.');setImportSeed({input:content,format:next});setPreset(null);setCreate(true);};
   const refresh = async () => {
     try {
       setApps(await request("/apps"));
@@ -266,7 +275,7 @@ function Studio({ session }) {
         ? "#help"
         : app
           ? "#app/" + encodeURIComponent(app.id)
-          : "#",
+          : '#'+page,
     );
   }, [page, app?.id]);
   const open = async (id) => {
@@ -287,8 +296,10 @@ function Studio({ session }) {
   };
   const createDone = (a) => {
     setCreate(false);
+    setImportSeed(null);
     setPreset(null);
     setApp(a);
+    setPage('apps');
     refresh();
   };
   return (
@@ -300,14 +311,15 @@ function Studio({ session }) {
           onClick={(e) => {
             e.preventDefault();
             setApp(null);
-            setPage("apps");
+            setPage(admin?'home':'apps');
             refresh();
           }}
         >
           <span>a</span>atelier<span className="r-brand-dot">.</span>
         </a>
-        <div className="r-product-label">SPREADSHEETS → APPS</div>
+        <div className="r-product-label">THE CONNECTED WORKBENCH</div>
         <nav>
+          {admin&&sections.filter(s=>s[0]!=='apps').map(([id,label,Icon])=><button key={id} className={page===id?'active':''} onClick={()=>navigate(id)}><Icon size={18}/>{label}</button>)}
           <button
             className={page === "apps" ? "active" : ""}
             onClick={() => {
@@ -317,7 +329,7 @@ function Studio({ session }) {
             }}
           >
             <Layers3 size={18} />
-            Your apps
+            Data apps
           </button>
           {admin && <button
             onClick={() => {
@@ -349,10 +361,10 @@ function Studio({ session }) {
               Sign out {session.user.name}
             </button>
           )}
-          <strong>Your data. Your app.</strong>
-          <p>Build and run on your computer. Choose what you share.</p>
+          <strong>More power. Less friction.</strong>
+          <p>AI, tools, data and automation. One connected workspace.</p>
           <span>
-            <i className="r-dot" /> {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.4
+            <i className="r-dot" /> {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.5
           </span>
         </div>
       </aside>
@@ -365,7 +377,7 @@ function Studio({ session }) {
               ? "Help & tutorials"
               : app
                 ? app.name
-                : "Your apps"}
+                : sections.find(s=>s[0]===page)?.[1]||'Data apps'}
           </span>
           <button onClick={() => setPage("help")}>
             <BookOpen size={15} />
@@ -382,14 +394,13 @@ function Studio({ session }) {
               </button>
             </div>
           )}
-          {page === "help" ? (
+          {admin&&page!=='apps'&&page!=='help'?<Workbench page={page} navigate={navigate} apps={apps} onImport={importOutput} seed={seed} setSeed={setSeed}/>:page === "help" ? (
             <>
               <div className="r-heading">
                 <span className="r-kicker">MAKE SOMETHING PEOPLE CAN USE</span>
-                <h1>A clear path, from file to app.</h1>
+                <h1>Put the whole workbench to work.</h1>
                 <p>
-                  Practical tutorials for building, running, and delivering your
-                  app.
+                  Practical tutorials for AI, tools, automations, data apps and delivery.
                 </p>
               </div>
               <div className="r-search r-help-search">
@@ -646,7 +657,7 @@ function Studio({ session }) {
           )}
         </div>
         <footer className="r-site-footer">
-          <span>ATELIER — FROM SPREADSHEET TO SOFTWARE.</span>
+          <span>ATELIER — TURN INFORMATION INTO ACTION.</span>
           <button onClick={() => setPage("help")}>
             How it works <ArrowUpRight size={13} />
           </button>
@@ -655,7 +666,8 @@ function Studio({ session }) {
       {create && (
         <CreateApp
           preset={preset}
-          onClose={() => setCreate(false)}
+          sourceSeed={importSeed}
+          onClose={() => {setCreate(false);setImportSeed(null);}}
           onDone={createDone}
         />
       )}{" "}
@@ -704,11 +716,11 @@ function Studio({ session }) {
     </div>
   );
 }
-function CreateApp({ preset, onClose, onDone }) {
+function CreateApp({ preset, sourceSeed, onClose, onDone }) {
   const [stage, setStage] = useState(preset ? 2 : 1),
-    [input, setInput] = useState(""),
-    [format, setFormat] = useState("csv"),
-    [source, setSource] = useState(""),
+    [input, setInput] = useState(sourceSeed?.input||""),
+    [format, setFormat] = useState(sourceSeed?.format||"csv"),
+    [source, setSource] = useState(sourceSeed?'Workbench output':""),
     [name, setName] = useState(preset?.name || ""),
     [description, setDescription] = useState(preset?.description || ""),
     [analyzed, setAnalyzed] = useState(preset),
