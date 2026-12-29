@@ -36,20 +36,36 @@ function fromMatrix(matrix) {
     Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])),
   );
 }
-// Reads an .xlsx sheet (sent as base64) or passes CSV/JSON to parseRecords.
-export async function parseImport(input, format, options = {}) {
-  if (format !== "xlsx") return parseRecords(input, format, options);
+async function openWorkbook(input) {
   if (typeof input !== "string" || input.length > 7_000_000)
     throw new Error("Import an Excel file below 5 MB.");
-  let sheets;
   try {
-    sheets = await readWorkbook(Buffer.from(input, "base64"));
+    return await readWorkbook(Buffer.from(input, "base64"));
   } catch {
     throw new Error("That file could not be read as an .xlsx workbook.");
   }
+}
+// The first sheet with a header and at least one more row; covers are skipped.
+const defaultSheet = (sheets) =>
+  sheets.find(
+    (s) =>
+      s.data.filter((row) => row.some((v) => String(v ?? "").trim())).length > 1,
+  ) || sheets[0];
+// Sheet names, offered before any sheet's contents are validated.
+export async function listSheets(input) {
+  const sheets = await openWorkbook(input);
+  return {
+    sheets: sheets.map((s) => s.sheet),
+    sheet: defaultSheet(sheets)?.sheet,
+  };
+}
+// Reads an .xlsx sheet (sent as base64) or passes CSV/JSON to parseRecords.
+export async function parseImport(input, format, options = {}) {
+  if (format !== "xlsx") return parseRecords(input, format, options);
+  const sheets = await openWorkbook(input);
   const chosen = options.sheet
     ? sheets.find((s) => s.sheet === options.sheet)
-    : sheets[0];
+    : defaultSheet(sheets);
   if (!chosen) throw new Error("Sheet not found.");
   const cell = (v) => {
     if (v instanceof Date) return v.toISOString().slice(0, 10);
@@ -72,6 +88,7 @@ export async function parseImport(input, format, options = {}) {
       { ...options, limit: 20_000_000 },
     ),
     sheets: sheets.map((s) => s.sheet),
+    sheet: chosen.sheet,
   };
 }
 export function parseRecords(input, format = "csv", options = {}) {
@@ -635,6 +652,10 @@ export function registerRecordApps(
     ),
   );
   server.post(
+    "/api/apps/sheets",
+    route(async (req, res) => res.json(await listSheets(req.body.input))),
+  );
+  server.post(
     "/api/apps",
     route(async (req, res) => {
       const a = configCheck({
@@ -804,6 +825,7 @@ export function registerRecordApps(
         a,
         await parseImport(req.body.input, req.body.format, {
           dateOrder: req.body.dateOrder,
+          sheet: req.body.sheet,
         }),
         req.body.keyField,
       );

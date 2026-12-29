@@ -351,7 +351,7 @@ export function calendarEvents(app, days = 14, today = localToday()) {
     : app;
   return upcoming(source, days, today).filter((e) => !e.field.private);
 }
-// Stable event identifier that does not spell out record or field names.
+// Stable event identifier without literal record or field names. Not anonymity.
 function eventId(text) {
   let a = 0x811c9dc5,
     b = 0x01000193;

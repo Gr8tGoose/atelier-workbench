@@ -22,7 +22,7 @@ import {
   X,
   Settings2,
 } from "lucide-react";
-import { Workspace, Btn, Modal, Field, request } from "./records-ui.jsx";
+import { Workspace, Btn, Modal, Field, request, SheetPicker } from "./records-ui.jsx";
 import {
   FIELD_TYPES,
   validateRows,
@@ -716,6 +716,7 @@ function CreateApp({ preset, onClose, onDone }) {
     [dedupe, setDedupe] = useState(false),
     [dateOrder, setDateOrder] = useState("mdy"),
     [sheet, setSheet] = useState(""),
+    [sheets, setSheets] = useState([]),
     [skipped, setSkipped] = useState([]),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -749,12 +750,13 @@ function CreateApp({ preset, onClose, onDone }) {
       setBusy(false);
     }
   };
-  const analyze = async (chosen = sheet) => {
+  const analyze = async () => {
+    setAnalyzed(null);
     const a = await request("/apps/analyze", {
       input,
       format,
       dateOrder,
-      sheet: chosen,
+      sheet,
     });
     setAnalyzed(a);
     setFields(a.fields);
@@ -803,8 +805,16 @@ function CreateApp({ preset, onClose, onDone }) {
                   if (f.size > 5_000_000)
                     throw new Error("File must be below 5 MB.");
                   const excel = /\.xlsx$/i.test(f.name);
-                  setInput(excel ? await toBase64(f) : await f.text());
+                  setInput("");
+                  setSheets([]);
                   setSheet("");
+                  const content = excel ? await toBase64(f) : await f.text();
+                  if (excel) {
+                    const found = await request("/apps/sheets", { input: content });
+                    setSheets(found.sheets);
+                    setSheet(found.sheet);
+                  }
+                  setInput(content);
                   setFormat(excel ? "xlsx" : /\.json$/i.test(f.name) ? "json" : "csv");
                   setSource(f.name);
                   if (!name) setName(f.name.replace(/\.[^.]+$/, ""));
@@ -812,6 +822,12 @@ function CreateApp({ preset, onClose, onDone }) {
               }
             />
           </div>
+          {format === "xlsx" && (
+            <SheetPicker sheets={sheets} value={sheet} disabled={busy} onChange={(name) => {
+              setSheet(name);
+              setError("");
+            }} />
+          )}
           <Field label="Or paste your data">
             <textarea
               rows={7}
@@ -885,21 +901,11 @@ function CreateApp({ preset, onClose, onDone }) {
             dates use YYYY-MM-DD or M/D/YYYY. Choose fields for a status board or use text
             for unrestricted values.
           </p>
-          {analyzed.sheets?.length > 1 && (
-            <Field label="Sheet">
-              <select
-                value={sheet || analyzed.sheets[0]}
-                disabled={busy}
-                onChange={(e) => {
-                  setSheet(e.target.value);
-                  run(() => analyze(e.target.value));
-                }}
-              >
-                {analyzed.sheets.map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </select>
-            </Field>
+          {analyzed.sheet && (
+            <p>
+              Importing sheet <b>{analyzed.sheet}</b>.
+              {analyzed.sheets.length > 1 && " Go back to choose a different one."}
+            </p>
           )}
           <div className="r-field-config">
             {fields.map((f, i) => (

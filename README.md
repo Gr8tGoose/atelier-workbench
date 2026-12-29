@@ -50,13 +50,22 @@ GitHub delivery requires GitHub CLI (`gh auth login`) on the host. Credentials s
 - CSV downloads neutralize formula prefixes with an apostrophe plus an invisible marker (U+200B), so Atelier can remove only its own guard on re-import. Files exported before this change keep the apostrophe when imported. Original values remain unchanged in the workspace and JSON backups.
 - Local workspace size depends on data and retained checkpoints. Avoid collecting large binary files or long document bodies in record fields.
 
+## Old exports and backups
+
+- **Exports made before 0.4 privacy fixes are not changed.** An app ZIP, GitHub copy or CSV made earlier may still hold values that are now private, including copies carried by links. Delete or replace those copies yourself, including in Git history.
+- Before replacing a published app, use its backup button: loading the new copy replaces that browser's edits.
+- CSV files exported before the guard marker changed import with their leading guard apostrophe intact.
+- A full backup holds every current field and record, private ones included. It holds no checkpoints, change log or user accounts.
+- Restoring a backup checks that each link value matches one record; it cannot tell whether that is the same record as before. A backup with an unmatched link is refused. Without its source table, a link is restored as private text.
+- Checkpoints made before the linked-record fixes are checked the same way, by value only.
+
 ## New in 0.4
 
 - **Excel import** (.xlsx, pick the sheet). Rename or skip columns and choose Month/Day or Day/Month order.
 - **Calendar view** for any date field, a "coming up" list, and an .ics download with day-before alerts. Atelier does not send email or push notifications.
 - **Private fields** are left out of app and CSV exports unless you tick them. A link that copies a private column is treated as private too.
 - **Templates** for applicant tracking, onboarding and certification expirations.
-- **Linked tables:** make a field type `link` and point it at a unique field in another app. Renaming the target value updates the links. A linked column must stay unique and filled in, a linked record cannot be deleted until its links are cleared, and a restore that would break or re-point a link is refused. Calendar files never include private dates. Exports keep the text only.
+- **Linked tables:** make a field type `link` and point it at a unique field in another app. Renaming the target value updates the links. A linked column must stay unique and filled in, a linked record cannot be deleted until its links are cleared, and a restore that would break or re-point a link is refused. Calendar files leave out private date fields. Their event IDs are short hashes that avoid literal record and field names; they are not a guarantee of anonymity. Exports keep the text only.
 - **Change log** per record (workspace only, last 5,000 entries per app).
 - **Shared mode** with accounts, below.
 
@@ -65,7 +74,7 @@ GitHub delivery requires GitHub CLI (`gh auth login`) on the host. Credentials s
 Off by default. Create accounts, then start the server behind an HTTPS reverse proxy on the same machine:
 
 ```sh
-node server/add-user.js chris admin
+node server/add-user.js alex admin
 ATELIER_SHARED=1 ATELIER_PUBLIC_ORIGIN=https://atelier.example.com npm start
 ```
 

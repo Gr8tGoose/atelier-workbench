@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseRecords, planMerge } from "../server/record-apps.js";
+import { parseRecords, planMerge, parseImport, listSheets } from "../server/record-apps.js";
 import { csvText, validateRows, calendarEvents, upcoming, icsText } from "../shared/records.js";
 import { openStore } from "../server/store.js";
 
@@ -188,4 +188,32 @@ test("calendar downloads carry nothing from private fields", () => {
     for (const leak of ["medical", "20270103", "secretfield", "employee-4471"])
       assert.ok(!ics.includes(leak), leak);
   }
+});
+
+test("a blank cover sheet does not block Excel imports or updates", async () => {
+  const { default: JSZip } = await import("jszip");
+  const zip = new JSZip();
+  const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const pkg = "http://schemas.openxmlformats.org/package/2006";
+  const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const s = (ref, v) => `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`;
+  const sheet = (rows) => `<worksheet xmlns="${main}"><sheetData>${rows}</sheetData></worksheet>`;
+  zip.file("[Content_Types].xml", `<Types xmlns="${pkg}/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>`);
+  zip.file("_rels/.rels", `<Relationships xmlns="${pkg}/relationships"><Relationship Id="r1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  zip.file("xl/workbook.xml", `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Cover" sheetId="1" r:id="r1"/><sheet name="Records" sheetId="2" r:id="r2"/></sheets></workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<Relationships xmlns="${pkg}/relationships"><Relationship Id="r1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Type="${rel}/worksheet" Target="worksheets/sheet2.xml"/></Relationships>`);
+  zip.file("xl/worksheets/sheet1.xml", sheet(""));
+  zip.file("xl/worksheets/sheet2.xml", sheet(`<row r="1">${s("A1", "Name")}</row><row r="2">${s("A2", "Fixture")}</row>`));
+  const input = await zip.generateAsync({ type: "base64" });
+  assert.deepEqual(await listSheets(input), { sheets: ["Cover", "Records"], sheet: "Records" });
+  assert.equal((await parseImport(input, "xlsx")).sheet, "Records");
+  await assert.rejects(parseImport(input, "xlsx", { sheet: "Cover" }), /empty/);
+  const { call, stop } = await start(4627);
+  try {
+    const a = (await call("/apps", { name: "N", fields: [text("f1", "Name")], rows: [] })).data;
+    const preview = (sheetName) =>
+      call(`/apps/${a.id}/merge-preview`, { version: 1, input, format: "xlsx", keyField: "f1", sheet: sheetName });
+    assert.equal((await preview("Records")).data.added, 1);
+    assert.equal((await preview("Cover")).status, 400);
+  } finally { await stop(); }
 });

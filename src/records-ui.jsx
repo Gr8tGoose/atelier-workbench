@@ -136,6 +136,18 @@ export function Modal({ title, children, onClose, wide = false }) {
     </div>
   );
 }
+export function SheetPicker({ sheets, value, onChange, disabled }) {
+  if (!sheets.length) return null;
+  return (
+    <Field label="Sheet to import">
+      <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        {sheets.map((x) => (
+          <option key={x}>{x}</option>
+        ))}
+      </select>
+    </Field>
+  );
+}
 export function Field({ label, children, hint }) {
   return (
     <label className="r-field">
@@ -1791,7 +1803,9 @@ function Merge({ app, onClose, onDone }) {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [showAll, setShowAll] = useState(false),
-    [dateOrder, setDateOrder] = useState("mdy");
+    [dateOrder, setDateOrder] = useState("mdy"),
+    [sheet, setSheet] = useState(""),
+    [sheets, setSheets] = useState([]);
   const run = async (fn) => {
     setBusy(true);
     setError("");
@@ -1822,16 +1836,38 @@ function Merge({ app, onClose, onDone }) {
             run(async () => {
               const f = e.target.files[0];
               if (!f) return;
+              // Drop the previous file first, so a failure cannot apply it.
+              setPlan(null);
+              setInput("");
+              setSheets([]);
+              setSheet("");
               if (f.size > 5_000_000)
                 throw new Error("File must be below 5 MB.");
               const excel = /\.xlsx$/i.test(f.name);
-              setInput(excel ? await toBase64(f) : await f.text());
+              const content = excel ? await toBase64(f) : await f.text();
               setFormat(excel ? "xlsx" : /\.json$/i.test(f.name) ? "json" : "csv");
-              setPlan(null);
+              if (excel) {
+                const found = await request("/apps/sheets", { input: content });
+                setSheets(found.sheets);
+                setSheet(found.sheet);
+              }
+              setInput(content);
             })
           }
         />
       </Field>
+      {format === "xlsx" && (
+        <SheetPicker
+          sheets={sheets}
+          value={sheet}
+          disabled={busy}
+          onChange={(name) => {
+            setSheet(name);
+            setPlan(null);
+            setError("");
+          }}
+        />
+      )}
       <Field label="Or paste CSV">
         <textarea
           value={format === "xlsx" ? "" : input}
@@ -1890,17 +1926,19 @@ function Merge({ app, onClose, onDone }) {
         disabled={busy || !input}
         primary
         onClick={() =>
-          run(async () =>
+          run(async () => {
+            setPlan(null);
             setPlan(
               await request(`/apps/${app.id}/merge-preview`, {
+                sheet,
                 version: app.version,
                 input,
                 format,
                 keyField: key,
                 dateOrder,
               }),
-            ),
-          )
+            );
+          })
         }
       >
         Preview changes
