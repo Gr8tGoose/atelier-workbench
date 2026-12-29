@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { parse } from "csv-parse/sync";
+import readWorkbook from "read-excel-file/node";
 import {
   validateFields,
   validateRows,
@@ -11,40 +12,81 @@ import {
   publicSnapshot,
   csvText,
   coerce,
+  isoDate,
 } from "../shared/records.js";
 import { safeFiles } from "./github.js";
+import { visibleApp } from "./auth.js";
 
 const pack = (state) =>
   gzipSync(JSON.stringify(state), { level: 1 }).toString("base64");
 // Checkpoints written by earlier versions hold an uncompressed `state`.
 const unpack = (h) =>
   h.state || JSON.parse(gunzipSync(Buffer.from(h.packed, "base64")));
-export function parseRecords(input, format = "csv") {
-  if (typeof input !== "string" || input.length > 5_000_000)
+function fromMatrix(matrix) {
+  if (!matrix.length) throw new Error("Your file is empty.");
+  const names = matrix.shift().map((x) => String(x ?? "").trim());
+  if (
+    names.some((x) => !x) ||
+    new Set(names.map((x) => x.toLowerCase())).size !== names.length
+  )
+    throw new Error("Column headers must be nonempty and unique.");
+  return matrix.map((row) =>
+    Object.fromEntries(names.map((name, i) => [name, row[i] ?? ""])),
+  );
+}
+// Reads an .xlsx sheet (sent as base64) or passes CSV/JSON to parseRecords.
+export async function parseImport(input, format, options = {}) {
+  if (format !== "xlsx") return parseRecords(input, format, options);
+  if (typeof input !== "string" || input.length > 7_000_000)
+    throw new Error("Import an Excel file below 5 MB.");
+  let sheets;
+  try {
+    sheets = await readWorkbook(Buffer.from(input, "base64"));
+  } catch {
+    throw new Error("That file could not be read as an .xlsx workbook.");
+  }
+  const chosen = options.sheet
+    ? sheets.find((s) => s.sheet === options.sheet)
+    : sheets[0];
+  if (!chosen) throw new Error("Sheet not found.");
+  const cell = (v) => {
+    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    if (Number.isInteger(v) && !Number.isSafeInteger(v))
+      throw new Error("A number is too long. Format that column as text.");
+    return v === null ? "" : String(v).trim();
+  };
+  const matrix = chosen.data
+    .map((row) => row.map(cell))
+    .filter((row) => row.some((v) => v !== ""));
+  // Ignore trailing columns that have neither a header nor any data.
+  const width = Math.max(
+    0,
+    ...matrix.map((row) => row.findLastIndex((v) => v !== "") + 1),
+  );
+  return {
+    ...parseRecords(
+      JSON.stringify(fromMatrix(matrix.map((row) => row.slice(0, width)))),
+      "json",
+      { ...options, limit: 20_000_000 },
+    ),
+    sheets: sheets.map((s) => s.sheet),
+  };
+}
+export function parseRecords(input, format = "csv", options = {}) {
+  if (typeof input !== "string" || input.length > (options.limit || 5_000_000))
     throw new Error("Import a CSV or JSON file below 5 MB.");
   let records;
   if (format === "json") records = JSON.parse(input);
-  else {
-    const matrix = parse(input, {
-      bom: true,
-      skip_empty_lines: true,
-      trim: true,
-    });
-    if (!matrix.length) throw new Error("Your CSV is empty.");
-    const names = matrix.shift();
-    if (
-      names.some((x) => !x) ||
-      new Set(names.map((x) => x.toLowerCase())).size !== names.length
-    )
-      throw new Error("CSV headers must be nonempty and unique.");
-    records = matrix.map((row) =>
-      Object.fromEntries(names.map((name, i) => [
-        name,
-        // Undo the formula guard that csvText adds, so exports round-trip.
-        (row[i] ?? "").replace(/^'(?='*[=+@\-])/, ""),
-      ]),),
+  else
+    records = fromMatrix(
+      parse(input, { bom: true, skip_empty_lines: true, trim: true }).map(
+        (row, i) =>
+          i
+            ? // Undo the formula guard that csvText adds, so exports round-trip.
+              row.map((v) => v.replace(/^'(?='*[=+@\-])/, ""))
+            : row,
+      ),
     );
-  }
   if (
     !Array.isArray(records) ||
     !records.length ||
@@ -85,7 +127,16 @@ export function parseRecords(input, format = "csv") {
       );
     return Object.fromEntries(entries);
   });
-  const fields = validateFields(inferFields(records));
+  if (options.dateOrder === "dmy")
+    for (const record of records)
+      for (const [name, value] of Object.entries(record)) {
+        const m = /^(\d{1,2})[/.](\d{1,2})[/.](\d{4}|\d{2})$/.exec(value);
+        if (m) record[name] = isoDate(`${m[2]}/${m[1]}/${m[3]}`) || value;
+      }
+  const fields = validateFields(inferFields(records)).map((f) => ({
+    ...f,
+    source: f.label,
+  }));
   const rows = records.map((r) => ({
     id: randomUUID(),
     // A key missing from a JSON record stays missing, so merges keep the old value.
@@ -108,13 +159,20 @@ export function parseRecords(input, format = "csv") {
 export function planMerge(app, incoming, keyField) {
   const field = app.fields.find((f) => f.id === keyField);
   if (!field) throw new Error("Choose a unique matching field.");
-  const mapFields = incoming.fields.map((f) => ({
-    source: f.id,
-    target: app.fields.find(
-      (x) => x.label.toLowerCase() === f.label.toLowerCase(),
-    )?.id,
-    label: f.label,
-  }));
+  const same = (a, b) => a?.toLowerCase() === b.toLowerCase();
+  const skipped = app.skipped || [];
+  const mapFields = incoming.fields
+    .map((f) => ({
+      source: f.id,
+      target: (
+        app.fields.find((x) => same(x.label, f.label)) ||
+        app.fields.find((x) => same(x.source, f.label))
+      )?.id,
+      label: f.label,
+    }))
+    .filter((f) => f.target || !skipped.some((x) => same(x, f.label)));
+  if (new Set(mapFields.map((f) => f.target)).size !== mapFields.length)
+    throw new Error("Two incoming columns match the same field.");
   if (mapFields.some((f) => !f.target))
     throw new Error(
       "Unrecognized columns: " +
@@ -214,7 +272,7 @@ function configCheck(app) {
       typeof v.name !== "string" ||
       !v.name.trim() ||
       v.name.length > 80 ||
-      !["table", "board", "dashboard"].includes(v.layout)
+      !["table", "board", "dashboard", "calendar"].includes(v.layout)
     )
       throw new Error(
         "Views need unique identifiers, names, and a supported layout.",
@@ -259,6 +317,9 @@ function configCheck(app) {
       sortDirection: v.sortDirection === "desc" ? "desc" : "asc",
     };
   });
+  app.skipped = (Array.isArray(app.skipped) ? app.skipped : [])
+    .map((x) => String(x).slice(0, 80))
+    .slice(0, 100);
   if (app.attention) {
     const rule = app.attention,
       f = app.fields.find((f) => f.id === rule.field);
@@ -305,6 +366,82 @@ export function registerRecordApps(
     ...a,
     history: (a.history || []).map(({ state, packed, ...h }) => h),
   });
+  const roleOf = (req) => req.user?.role || "admin";
+  const who = (req) => req.user?.name || "local";
+  const keyText = (v) => String(v ?? "").trim();
+  // New or changed link values must exist in the linked table.
+  const checkLinks = (before, next) => {
+    for (const f of next.fields.filter((f) => f.type === "link")) {
+      const target = f.link.app === next.id ? next : store.get("apps", f.link.app);
+      const key = target?.fields.find((x) => x.id === f.link.field);
+      const had = before?.fields.find((x) => x.id === f.id);
+      const unchanged =
+        had?.type === "link" &&
+        had.link.app === f.link.app &&
+        had.link.field === f.link.field;
+      if (!unchanged && (!key || key.private || key.type === "link"))
+        throw new Error(`${f.label}: link to an existing, non-private field.`);
+      const known = new Set(target?.rows.map((r) => keyText(r.values[f.link.field])));
+      if (!unchanged) {
+        const all = target.rows.map((r) => keyText(r.values[f.link.field])).filter(Boolean);
+        if (new Set(all).size !== all.length)
+          throw new Error(`${f.label}: ${key.label} must be unique in ${target.name}.`);
+      }
+      const old = new Map(
+        (unchanged ? before.rows : []).map((r) => [r.id, keyText(r.values[f.id])]),
+      );
+      for (const r of next.rows) {
+        const value = keyText(r.values[f.id]);
+        if (value && value !== old.get(r.id) && !known.has(value))
+          throw new Error(`${f.label}: "${value}" is not in the linked table.`);
+      }
+    }
+  };
+  // What changed, per record, newest first.
+  const logChanges = (before, next, by) => {
+    const at = new Date().toISOString(),
+      old = new Map(before.rows.map((r) => [r.id, r])),
+      entries = [];
+    const fields = [...next.fields, ...before.fields.filter((f) => !next.fields.some((x) => x.id === f.id))];
+    for (const r of next.rows) {
+      const was = old.get(r.id);
+      old.delete(r.id);
+      const changes = fields
+        .filter((f) => String(was?.values[f.id] ?? "") !== String(r.values[f.id] ?? ""))
+        .map((f) => ({ field: f.id, label: f.label, private: !!f.private, before: was?.values[f.id] ?? "", after: r.values[f.id] ?? "" }));
+      if (!was) entries.push({ record: r.id, at, by, action: "added", changes });
+      else if (changes.length) entries.push({ record: r.id, at, by, action: "updated", changes });
+    }
+    for (const id of old.keys()) entries.push({ record: id, at, by, action: "deleted", changes: [] });
+    if (!entries.length) return;
+    const log = store.get("logs", next.id) || { id: next.id, entries: [] };
+    log.entries = [...entries, ...log.entries].slice(0, 5000);
+    store.save("logs", log);
+  };
+  // Renaming a key value carries through to the tables that link to it.
+  const carryRenames = (before, next, by) => {
+    for (const other of store.list("apps")) {
+      if (other.id === next.id) continue;
+      const links = other.fields.filter((f) => f.type === "link" && f.link.app === next.id);
+      let rows = other.rows;
+      for (const f of links) {
+        const current = new Map(next.rows.map((r) => [r.id, keyText(r.values[f.link.field])]));
+        const remaining = new Set(current.values());
+        const renamed = new Map();
+        for (const r of before.rows) {
+          const was = keyText(r.values[f.link.field]), now = current.get(r.id);
+          if (was && now && was !== now && !remaining.has(was)) renamed.set(was, now);
+        }
+        if (renamed.size)
+          rows = rows.map((r) =>
+            renamed.has(keyText(r.values[f.id]))
+              ? { ...r, values: { ...r.values, [f.id]: renamed.get(keyText(r.values[f.id])) } }
+              : r,
+          );
+      }
+      if (rows !== other.rows) save(other, { ...other, rows }, "Linked record renamed", by);
+    }
+  };
   const version = (a, expected) => {
     if (a.version !== expected) {
       const e = new Error(
@@ -314,8 +451,9 @@ export function registerRecordApps(
       throw e;
     }
   };
-  const save = (before, next, label) => {
+  const save = (before, next, label, by = "local", restoring = false) => {
     configCheck(next);
+    if (!restoring) checkLinks(before, next);
     next.history = [
       {
         id: randomUUID(),
@@ -337,14 +475,16 @@ export function registerRecordApps(
     ].slice(0, 20);
     next.version = before.version + 1;
     store.save("apps", next);
+    logChanges(before, next, by);
+    carryRenames(before, next, by);
     audit("app", `${label} · ${next.name}`);
     return exposed(next);
   };
   server.get(
     "/api/apps",
-    route(async (_req, res) =>
+    route(async (req, res) =>
       res.json(
-        store.list("apps").map((a) => ({
+        store.list("apps").map((a) => visibleApp(a, roleOf(req))).map((a) => ({
           id: a.id,
           name: a.name,
           description: a.description,
@@ -359,7 +499,12 @@ export function registerRecordApps(
   server.post(
     "/api/apps/analyze",
     route(async (req, res) =>
-      res.json(parseRecords(req.body.input, req.body.format)),
+      res.json(
+        await parseImport(req.body.input, req.body.format, {
+          sheet: req.body.sheet,
+          dateOrder: req.body.dateOrder,
+        }),
+      ),
     ),
   );
   server.post(
@@ -375,35 +520,124 @@ export function registerRecordApps(
           { id: "all", name: "All records", layout: "table", filters: [] },
         ],
         attention: req.body.attention || null,
+        skipped: req.body.skipped,
         version: 1,
         history: [],
         createdAt: new Date().toISOString(),
       });
+      checkLinks(null, a);
       store.save("apps", a);
+      logChanges({ fields: a.fields, rows: [] }, a, who(req));
       audit("app", `Created ${a.name}`);
       res.json(exposed(a));
     }),
   );
   server.get(
     "/api/apps/:id",
-    route(async (req, res) => res.json(exposed(read(req.params.id)))),
+    route(async (req, res) =>
+      res.json(visibleApp(exposed(read(req.params.id)), roleOf(req))),
+    ),
+  );
+  server.get(
+    "/api/apps/:id/log",
+    route(async (req, res) => {
+      read(req.params.id);
+      const admin = roleOf(req) === "admin";
+      const hidden = new Set(
+        read(req.params.id).fields.filter((f) => f.private).map((f) => f.id),
+      );
+      res.json(
+        (store.get("logs", req.params.id)?.entries || [])
+          .filter((e) => e.record === req.query.record)
+          .slice(0, 100)
+          .map((e) => ({
+            ...e,
+            changes: e.changes.filter((c) => admin || (!c.private && !hidden.has(c.field))),
+          })),
+      );
+    }),
+  );
+  // Values a link field on this app may take.
+  server.get(
+    "/api/apps/:id/options",
+    route(async (req, res) => {
+      const f = read(req.params.id).fields.find(
+        (f) => f.id === req.query.field && f.type === "link",
+      );
+      if (!f) throw new Error("Not a link field.");
+      if (f.private && roleOf(req) !== "admin") return res.json([]);
+      const target = read(f.link.app);
+      const key = target.fields.find((x) => x.id === f.link.field);
+      if (!key || (key.private && roleOf(req) !== "admin")) return res.json([]);
+      res.json(
+        [...new Set(target.rows.map((r) => keyText(r.values[key.id])).filter(Boolean))].sort(),
+      );
+    }),
+  );
+  // Records elsewhere that point at one record of this app.
+  server.get(
+    "/api/apps/:id/links",
+    route(async (req, res) => {
+      const a = read(req.params.id);
+      const record = a.rows.find((r) => r.id === req.query.record);
+      if (!record) return res.json([]);
+      const admin = roleOf(req) === "admin";
+      const found = [];
+      for (const other of store.list("apps"))
+        for (const f of other.fields) {
+          if (f.type !== "link" || f.link.app !== a.id || (f.private && !admin)) continue;
+          const key = a.fields.find((x) => x.id === f.link.field);
+          const value = keyText(record.values[f.link.field]);
+          if (!value || !key || (key.private && !admin)) continue;
+          const title = other.fields.find((x) => x.id !== f.id && (admin || !x.private));
+          for (const r of other.rows.filter((r) => keyText(r.values[f.id]) === value))
+            found.push({
+              app: other.name,
+              field: f.label,
+              title: String(r.values[title?.id] ?? "") || value,
+            });
+        }
+      res.json(found.slice(0, 100));
+    }),
   );
   server.put(
     "/api/apps/:id",
     route(async (req, res) => {
       const a = read(req.params.id);
       version(a, req.body.version);
+      const editor = roleOf(req) === "editor";
+      const allowed = editor
+        ? ["rows"]
+        : ["name", "description", "fields", "rows", "views", "attention"];
       const next = {
         ...a,
         ...Object.fromEntries(
-          ["name", "description", "fields", "rows", "views", "attention"]
+          allowed
             .filter((k) => Object.hasOwn(req.body, k))
             .map((k) => [k, req.body[k]]),
         ),
       };
-      res.json(
-        save(a, next, String(req.body.label || "Saved changes").slice(0, 100)),
+      if (editor && Array.isArray(next.rows)) {
+        // Editors never receive private values, so put the stored ones back.
+        const stored = new Map(a.rows.map((r) => [r.id, r.values]));
+        const hidden = a.fields.filter((f) => f.private);
+        next.rows = next.rows.map((r) => ({
+          ...r,
+          values: {
+            ...r?.values,
+            ...Object.fromEntries(
+              hidden.map((f) => [f.id, stored.get(r?.id)?.[f.id] ?? ""]),
+            ),
+          },
+        }));
+      }
+      const saved = save(
+        a,
+        next,
+        String(req.body.label || "Saved changes").slice(0, 100),
+        who(req),
       );
+      res.json(visibleApp(saved, roleOf(req)));
     }),
   );
   server.post(
@@ -413,7 +647,7 @@ export function registerRecordApps(
       version(a, req.body.version);
       const h = a.history.find((h) => h.id === req.body.checkpoint);
       if (!h) throw new Error("Checkpoint unavailable.");
-      res.json(save(a, { ...a, ...unpack(h) }, `Restored ${h.label}`));
+      res.json(save(a, { ...a, ...unpack(h) }, `Restored ${h.label}`, who(req), true));
     }),
   );
   server.post(
@@ -423,7 +657,9 @@ export function registerRecordApps(
       version(a, req.body.version);
       const plan = planMerge(
         a,
-        parseRecords(req.body.input, req.body.format),
+        await parseImport(req.body.input, req.body.format, {
+          dateOrder: req.body.dateOrder,
+        }),
         req.body.keyField,
       );
       const id = randomUUID();
@@ -463,6 +699,7 @@ export function registerRecordApps(
         a,
         { ...a, rows: p.rows },
         "Imported spreadsheet update",
+        who(req),
       );
       store.remove("mergePlans", p.id);
       res.json(updated);
@@ -474,10 +711,7 @@ export function registerRecordApps(
       res.attachment("atelier-backup.json").json({
         format: "atelier-app",
         schemaVersion: 1,
-        app: publicSnapshot(
-          read(req.params.id),
-          read(req.params.id).fields.map((f) => f.id),
-        ),
+        app: (({ history, ...a }) => a)(read(req.params.id)),
       }),
     ),
   );
@@ -494,6 +728,12 @@ export function registerRecordApps(
         history: [],
         createdAt: new Date().toISOString(),
       });
+      // Links may point at tables that do not exist in this workspace.
+      a.fields = a.fields.map((f) =>
+        f.type === "link" && !store.get("apps", f.link.app)
+          ? { id: f.id, label: f.label, type: "text", required: f.required, options: [], ...(f.private ? { private: true } : {}) }
+          : f,
+      );
       store.save("apps", a);
       audit("app", `Restored backup · ${a.name}`);
       res.json(exposed(a));
@@ -509,6 +749,11 @@ export function registerRecordApps(
       const snapshot = publicSnapshot(a, req.body.fields);
       snapshot.id = a.id;
       snapshot.publishedAt = new Date().toISOString();
+      if (
+        req.body.includePrivate !== true &&
+        a.fields.some((f) => f.private && req.body.fields.includes(f.id))
+      )
+        throw new Error("Confirm that you want private fields in this export.");
       if (req.body.rowIds !== undefined) {
         if (
           !Array.isArray(req.body.rowIds) ||

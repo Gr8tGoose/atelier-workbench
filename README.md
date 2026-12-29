@@ -46,9 +46,40 @@ GitHub delivery requires GitHub CLI (`gh auth login`) on the host. Credentials s
 - CSV or JSON imports below 5 MB. JSON must be a flat array of objects. Dates may be `YYYY-MM-DD` or US `M/D/YYYY`; they are stored as `YYYY-MM-DD`. Date attention rules compare against today's local date.
 - Choice fields support up to 50 choices. A board shows up to 200 matching cards; table pagination shows 50 at a time. Dashboard breakdowns show the top 20 groups. Search, filters, and totals operate on all records.
 - Spreadsheet imports are explicit, reviewed updates, not continuous Excel/Google Sheets synchronization.
-- No shared accounts, access controls, cross-user database, live collaboration, or hosted authentication.
+- Shared mode has three fixed roles. No live collaboration, single sign-on, or per-app permissions.
 - CSV downloads neutralize formula prefixes with a leading apostrophe. Original values remain unchanged in the workspace and JSON backups.
 - Local workspace size depends on data and retained checkpoints. Avoid collecting large binary files or long document bodies in record fields.
+
+## New in 0.4
+
+- **Excel import** (.xlsx, pick the sheet). Rename or skip columns and choose Month/Day or Day/Month order.
+- **Calendar view** for any date field, a "coming up" list, and an .ics download with day-before alerts. Atelier does not send email or push notifications.
+- **Private fields** are left out of exports unless you tick them.
+- **Templates** for applicant tracking, onboarding and certification expirations.
+- **Linked tables:** make a field type `link` and point it at a unique field in another app. Renaming the target value updates the links. Exports keep the text only.
+- **Change log** per record (workspace only, last 5,000 entries per app).
+- **Shared mode** with accounts, below.
+
+## Shared mode (optional)
+
+Off by default. Create accounts, then start the server behind an HTTPS reverse proxy on the same machine:
+
+```sh
+node server/add-user.js chris admin
+ATELIER_SHARED=1 ATELIER_PUBLIC_ORIGIN=https://atelier.example.com npm start
+```
+
+The server still listens on 127.0.0.1 only. The proxy must pass the original `Host` header. With Caddy: `atelier.example.com { reverse_proxy 127.0.0.1:4391 }`.
+
+| Role | Can do |
+| --- | --- |
+| admin | Everything |
+| editor | Read non-private fields; add, edit and delete records |
+| viewer | Read non-private fields |
+
+Run `add-user.js` again with the same name to reset a password or change a role. Sessions last 12 hours and end when the server restarts. Five wrong passwords lock that name for 15 minutes.
+
+**Before putting real employee data on it:** this has had no independent security review. There is no two-factor sign-in, no encryption of the database at rest, no self-service password reset, and no per-app permissions (every account sees every app).
 
 ## Development
 

@@ -79,7 +79,7 @@ function ExportedApp() {
                     b.app.views.some(
                       (v) =>
                         !v.id ||
-                        !["table", "board", "dashboard"].includes(v.layout) ||
+                        !["table", "board", "dashboard", "calendar"].includes(v.layout) ||
                         !Array.isArray(v.filters),
                     )
                   )

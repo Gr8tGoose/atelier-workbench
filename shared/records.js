@@ -6,6 +6,7 @@ export const FIELD_TYPES = [
   "boolean",
   "email",
   "url",
+  "link",
 ];
 export const blank = (value) =>
   value === "" || value === null || value === undefined;
@@ -107,6 +108,11 @@ export function validateFields(fields) {
       );
     if (!FIELD_TYPES.includes(f.type))
       throw new Error("Unsupported field type.");
+    if (
+      f.type === "link" &&
+      !(typeof f.link?.app === "string" && typeof f.link?.field === "string")
+    )
+      throw new Error(`${f.label}: choose the table and field to link to.`);
     ids.add(f.id);
     labels.add(f.label.trim().toLowerCase());
     const options = [
@@ -132,6 +138,12 @@ export function validateFields(fields) {
       type: f.type,
       required: !!f.required,
       options: f.type === "select" ? options : [],
+      ...(f.private ? { private: true } : {}),
+      // The column header at import time, so renamed columns still match.
+      ...(f.source ? { source: String(f.source).slice(0, 80) } : {}),
+      ...(f.type === "link"
+        ? { link: { app: f.link.app, field: f.link.field } }
+        : {}),
     };
   });
 }
@@ -271,7 +283,12 @@ export function csvText(app, rows = app.rows, fields = app.fields) {
   ].join("\r\n");
 }
 export function publicSnapshot(app, fieldIds) {
-  const fields = app.fields.filter((f) => fieldIds.includes(f.id));
+  // Links become plain text: a copy of the app cannot reach the other table.
+  const fields = app.fields
+    .filter((f) => fieldIds.includes(f.id))
+    .map(({ source, link, private: _private, ...f }) =>
+      f.type === "link" ? { ...f, type: "text" } : f,
+    );
   if (!fields.length) throw new Error("Choose at least one field to export.");
   const ids = new Set(fields.map((f) => f.id));
   const views = (app.views || []).map((v) => ({
@@ -298,4 +315,59 @@ export function publicSnapshot(app, fieldIds) {
     attention,
     version: app.version,
   };
+}
+
+// Open items whose date falls between today and `days` from now, soonest first.
+export function upcoming(app, days = 14, today = localToday()) {
+  const [y, m, d] = today.split("-").map(Number);
+  const end = localToday(new Date(y, m - 1, d + days));
+  const rule = app.attention?.kind === "overdue" ? app.attention : null;
+  return app.fields
+    .filter((f) => f.type === "date")
+    .flatMap((field) =>
+      app.rows
+        .filter((row) => {
+          const v = row.values[field.id];
+          if (blank(v) || v < today || v > end) return false;
+          return !(
+            rule?.field === field.id &&
+            (rule.doneValues || []).includes(String(row.values[rule.statusField]))
+          );
+        })
+        .map((row) => ({ row, field, date: row.values[field.id] })),
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+// All-day calendar events with an alert the day before.
+export function icsText(app, events, titleOf, stamp = new Date()) {
+  const esc = (s) =>
+    String(s)
+      .replace(/\\/g, "\\\\")
+      .replace(/\r?\n|\r/g, "\\n")
+      .replace(/([,;])/g, "\\$1");
+  const fold = (line) => line.match(/.{1,60}/gu).join("\r\n ");
+  const now = stamp.toISOString().replace(/[-:]|\.\d{3}/g, "");
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Atelier//Reminders//EN",
+    ...events.flatMap(({ row, field, date }) => {
+      const summary = esc(`${titleOf(row)} (${field.label})`);
+      return [
+        "BEGIN:VEVENT",
+        `UID:${row.id}-${field.id}@atelier`,
+        `DTSTAMP:${now}`,
+        `DTSTART;VALUE=DATE:${date.replaceAll("-", "")}`,
+        fold(`SUMMARY:${summary}`),
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        fold(`DESCRIPTION:${summary}`),
+        "TRIGGER:-P1D",
+        "END:VALARM",
+        "END:VEVENT",
+      ];
+    }),
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
 }

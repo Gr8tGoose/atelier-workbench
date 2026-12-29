@@ -12,22 +12,39 @@ import {
   previewDelivery,
 } from "./github.js";
 import { registerRecordApps } from "./record-apps.js";
+import { sharedAuth } from "./auth.js";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const store = openStore(
   process.env.ATELIER_DATA_DIR || path.join(root, "data"),
 );
 const port = Number(process.env.PORT) || 4391;
+const shared = process.env.ATELIER_SHARED === "1";
+const publicOrigin = shared
+  ? new URL(process.env.ATELIER_PUBLIC_ORIGIN || `http://127.0.0.1:${port}`)
+  : null;
+if (
+  shared &&
+  publicOrigin.protocol !== "https:" &&
+  !["localhost", "127.0.0.1"].includes(publicOrigin.hostname)
+)
+  throw new Error("ATELIER_PUBLIC_ORIGIN must use https.");
 const app = express();
 app.disable("x-powered-by");
 app.use((req, res, next) => {
   const host = (req.headers.host || "").split(":")[0];
-  if (!["localhost", "127.0.0.1"].includes(host))
+  if (
+    !["localhost", "127.0.0.1", publicOrigin?.hostname].includes(host)
+  )
     return res
       .status(403)
       .json({ error: "This installation accepts local requests only." });
   const origin = req.headers.origin;
+  // In shared mode every write must name the one address people sign in at.
+  if (shared && !["GET", "HEAD"].includes(req.method) && origin !== publicOrigin.origin)
+    return res.status(403).json({ error: "Cross-origin requests are blocked." });
   if (
     origin &&
+    origin !== publicOrigin?.origin &&
     ![
       `http://localhost:${port}`,
       `http://127.0.0.1:${port}`,
@@ -42,7 +59,16 @@ app.use((req, res, next) => {
   res.setHeader("Referrer-Policy", "no-referrer");
   next();
 });
-app.use(express.json({ limit: "12mb" }));
+// Do not buffer large bodies from people who have not signed in.
+app.use("/api/login", express.json({ limit: "4kb" }));
+const parseBody = express.json({ limit: "12mb" });
+app.use((req, res, next) =>
+  shared && !req.headers.cookie && req.path !== "/api/login"
+    ? next()
+    : parseBody(req, res, next),
+);
+if (shared) sharedAuth(app, store, publicOrigin.origin);
+else app.get("/api/session", (_req, res) => res.json({ shared: false, user: null }));
 const route = (fn) => async (req, res, next) => {
   try {
     await fn(req, res);
@@ -76,7 +102,7 @@ function createProject(name, files, extra = {}) {
   });
 }
 app.get("/api/health", (_req, res) =>
-  res.json({ ok: true, version: "0.3.0", mode: "local single-operator" }),
+  res.json({ ok: true, version: "0.4.0", mode: shared ? "shared" : "local single-operator" }),
 );
 app.get(
   "/api/connections/status",
