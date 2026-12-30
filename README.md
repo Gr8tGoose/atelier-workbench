@@ -4,6 +4,10 @@
 
 Turn raw information into reusable work: collect and clean it, transform it with local AI, repeat the process as an automation, organize records in an app, and deliver the result. Categories share the same outputs. The workspace runs on your computer, with SQLite persistence and no required AI subscription or cloud database.
 
+## Appearance
+
+The slate-and-stone interface pairs charcoal navigation with softly lit panels, dark readable text, larger labels and clear focus states. Saturated emerald, cobalt and warm accent colors distinguish actions and categories.
+
 ## Workspaces
 
 - **Command center:** launch workspaces and see saved outputs, automations, data apps and the local-AI connection.

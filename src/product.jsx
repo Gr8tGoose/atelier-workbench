@@ -479,7 +479,7 @@ function Studio({ session }) {
           <p>AI, tools, data and automation. One connected workspace.</p>
           <span>
             <i className="r-dot" />{" "}
-            {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.6
+            {session.shared ? "SHARED WORKSPACE" : "LOCAL WORKSPACE"} · 0.6.1
           </span>
         </div>
       </aside>
